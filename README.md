@@ -278,6 +278,8 @@ The adapter maintains the same data shape as Auth.js/NextAuth for seamless migra
 
 > **Defaults:** Collections default to `users`, `sessions`, `accounts`, `verification_tokens` (snake_case) / `verificationTokens` (default). See [Options](#options) to customize collection names.
 >
+> **Document ids:** A row's `id` is its Firestore document id, so it follows [Firestore's rules](https://firebase.google.com/docs/firestore/quotas#collections_documents_and_fields): no `/`, not `.` or `..`, not `__.*__`, at most 1,500 bytes. A lookup by an id that breaks them (an invitation id a client sent, say) matches nothing, and creating a row with one fails with `is not a valid Firestore document id`. A custom `advanced.database.generateId` must return ids that follow the rules.
+>
 > **Note:** No composite index is required. Verification-token lookups are sorted in memory. See [Firebase Setup - Step 3](#3-firestore-index-optional) for details.
 
 ### Minimal Firestore Security Rules (server/admin only)
