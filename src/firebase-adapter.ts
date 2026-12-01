@@ -325,6 +325,27 @@ function uniqueKeyDocId(
 	return createHash("sha256").update(key).digest("hex");
 }
 
+/** gRPC status Firestore reports when `create()` finds the document already there. */
+const GRPC_ALREADY_EXISTS = 6;
+
+/**
+ * Turns Firestore's "document already exists" failure into an error that
+ * better-auth recognizes as a unique violation. Since 1.7.28 better-auth
+ * creates OTP verification rows with a deterministic id and, when a
+ * concurrent request stored one first, returns that row instead of failing —
+ * but only if `isUniqueViolation` (`@better-auth/core/db/internal`) accepts
+ * the error. That check knows SQL, MongoDB and Prisma codes, or a "duplicate
+ * key" message on an error with no `code`; Firestore's numeric `code: 6`
+ * matches neither. It also follows `cause` and returns the cause's verdict,
+ * so the Firestore error cannot ride along as `cause`.
+ */
+function asUniqueViolation(error: unknown, target: string): unknown {
+	if ((error as { code?: unknown } | null)?.code !== GRPC_ALREADY_EXISTS)
+		return error;
+	const message = error instanceof Error ? error.message : String(error);
+	return new Error(`Duplicate key: ${target} already exists (${message})`);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Transaction write buffer (per-transaction)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1286,7 +1307,11 @@ export const firestoreAdapter: (
 					// the 1.7 unverified-account cleanup lock) create with a
 					// deterministic id and treat a duplicate-id failure as "someone else
 					// got there first"; `set` let every caller win.
-					await ref.create(docData);
+					try {
+						await ref.create(docData);
+					} catch (error) {
+						throw asUniqueViolation(error, `document ${ref.path}`);
+					}
 					const created = await ref.get();
 					if (debugLogs) {
 						console.log(
@@ -1596,17 +1621,26 @@ export const firestoreAdapter: (
 				// `transaction()` calls run as-is on the same Firestore
 				// transaction.
 				transaction: async (run) => {
-					return await db.runTransaction(async (transaction: Transaction) => {
-						const buffer = new TxBuffer();
-						const txAdapter = createAdapterFactory({
-							config: { ...factoryConfig, transaction: false },
-							adapter: ({ schema }) =>
-								createTransactionAdapter(transaction, buffer, schema),
-						})(options);
-						const result = await run(txAdapter);
-						buffer.flush(transaction);
-						return result;
-					});
+					try {
+						return await db.runTransaction(async (transaction: Transaction) => {
+							const buffer = new TxBuffer();
+							const txAdapter = createAdapterFactory({
+								config: { ...factoryConfig, transaction: false },
+								adapter: ({ schema }) =>
+									createTransactionAdapter(transaction, buffer, schema),
+							})(options);
+							const result = await run(txAdapter);
+							buffer.flush(transaction);
+							return result;
+						});
+					} catch (error) {
+						// Staged creates are flushed at commit, so a duplicate id
+						// surfaces here rather than from the `create` call.
+						throw asUniqueViolation(
+							error,
+							"a document written in this transaction",
+						);
+					}
 				},
 			},
 		})(options);
