@@ -34,6 +34,7 @@ tests/
   *.test.ts              # Vitest integration tests (run against Firestore Emulator)
 examples/
   minimal/               # Minimal Next.js App Router example
+  cloud-functions/       # Express in a Firebase Cloud Function behind Hosting (`__session` cookie)
 scripts/                 # Build/release scripts
 ```
 
@@ -147,9 +148,12 @@ CI runs four things on every PR: the lint/build/test job as a matrix against the
 - the user, session and account documents exist;
 - `/protected` loads when signed in and redirects when signed out;
 - sign-out deletes the session;
-- email/password sign-in starts a new one.
+- email/password sign-in starts a new one;
+- for an example with Better Auth's bearer plugin (it answers sign-in with `set-auth-token`), the token alone authenticates a request from `BETTER_AUTH_TRUSTED_ORIGINS`, and CORS allows that origin.
 
 An example folder must build with `pnpm build`, serve with `pnpm start` on `$PORT`, mount Better Auth at `/api/auth`, guard `/protected` with the session, and read `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and the `FIREBASE_*` trio. The `list-examples` job finds every folder under `examples/`, so a new example only needs to meet that contract.
+
+An example with a `firebase.json` (`examples/cloud-functions`) is a Firebase project instead: `pnpm start` is `firebase emulators:start`, and the runner rewrites the copy's `firebase.json` so Hosting listens on `$PORT`, the other emulators sit on the ports after it, the UI is off and the Firestore emulator is dropped (the function gets the runner's through `FIRESTORE_EMULATOR_HOST`, which the Functions emulator passes on from its own environment). It writes `.firebaserc` and the secret to `.secret.local`. Firebase Hosting forwards only the `__session` cookie to a function, but its emulator forwards every cookie, so the assertions send back only `__session` (`EXAMPLE_SESSION_COOKIE`).
 
 ## Commit Messages
 

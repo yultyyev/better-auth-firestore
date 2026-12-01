@@ -11,6 +11,14 @@
 # (redirect when signed out), and read BETTER_AUTH_URL, BETTER_AUTH_SECRET,
 # FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY.
 #
+# An example with a firebase.json is a Cloud Functions project instead:
+# `pnpm start` runs `firebase emulators:start`, Hosting serves the site and
+# rewrites /api/** and /protected to the function, and the function reads
+# BETTER_AUTH_SECRET as a Functions secret and its Firestore credentials from
+# the environment. In the copy, the runner moves Hosting to $PORT, keeps the
+# other emulators off their default ports, and drops the Firestore emulator
+# in favor of its own.
+#
 # Starts its own emulator container unless FIRESTORE_EMULATOR_HOST is set.
 # EXAMPLE_PORT (default 3100) and EXAMPLE_EMULATOR_PORT (default 8085) pick
 # the ports.
@@ -59,7 +67,7 @@ trap cleanup EXIT
 wait_for() {
 	local what="$1" url="$2"
 	for _ in $(seq 1 60); do
-		if curl -s -o /dev/null --max-time 5 "$url"; then return 0; fi
+		if curl -sf -o /dev/null --max-time 5 "$url"; then return 0; fi
 		sleep 1
 	done
 	echo "error: $what did not answer at $url within 60s" >&2
@@ -107,8 +115,37 @@ export FIREBASE_PRIVATE_KEY
 BETTER_AUTH_SECRET="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64"))')"
 export BETTER_AUTH_SECRET
 export BETTER_AUTH_URL="http://localhost:$PORT"
+# A frontend on another origin, for examples that serve one (bearer tokens).
+export BETTER_AUTH_TRUSTED_ORIGINS="http://frontend.localhost:5173"
 export NEXT_PUBLIC_BETTER_AUTH_URL="$BETTER_AUTH_URL"
 export PORT
+
+if [[ -f firebase.json ]]; then
+	echo "==> configuring the Functions and Hosting emulators"
+	node - <<'EOF'
+const fs = require("node:fs");
+const port = Number(process.env.PORT);
+const config = JSON.parse(fs.readFileSync("firebase.json", "utf8"));
+// FIRESTORE_EMULATOR_HOST reaches the function through the environment, so
+// the CLI starts no Firestore emulator of its own (and needs no Java).
+const { firestore, ...emulators } = config.emulators ?? {};
+config.emulators = {
+	...emulators,
+	hosting: { ...emulators.hosting, port },
+	functions: { ...emulators.functions, port: port + 1 },
+	hub: { port: port + 2 },
+	logging: { port: port + 3 },
+	ui: { enabled: false },
+};
+fs.writeFileSync("firebase.json", JSON.stringify(config, null, 2));
+fs.writeFileSync(".firebaserc", JSON.stringify({ projects: { default: process.env.FIREBASE_PROJECT_ID } }));
+// The Functions emulator reads secrets from .secret.local.
+fs.writeFileSync(".secret.local", `BETTER_AUTH_SECRET=${process.env.BETTER_AUTH_SECRET}\n`);
+EOF
+	# Firebase Hosting forwards only this cookie to a function; the assertions
+	# send nothing else, as production would.
+	export EXAMPLE_SESSION_COOKIE="__session"
+fi
 
 echo "==> building examples/$EXAMPLE"
 pnpm build >"$WORK/build.log" 2>&1 || { tail -60 "$WORK/build.log" >&2; exit 1; }
@@ -123,7 +160,7 @@ set -m
 pnpm start >"$WORK/server.log" 2>&1 &
 SERVER_PID=$!
 set +m
-wait_for "examples/$EXAMPLE" "$BETTER_AUTH_URL"
+wait_for "examples/$EXAMPLE" "$BETTER_AUTH_URL/api/auth/ok"
 kill -0 "$SERVER_PID" 2>/dev/null || { echo "error: examples/$EXAMPLE exited after starting" >&2; exit 1; }
 
 echo "==> running the assertions"

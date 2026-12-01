@@ -11,7 +11,7 @@
 - **Coming from Auth.js / NextAuth:** a drop-in replacement for the Auth.js Firebase adapter, with the same collection names and field shapes, so existing Firestore data needs no migration.
 - **Install:** `pnpm add better-auth-firestore firebase-admin better-auth`
 - **Docs:** [Quickstart](#quick-start) • [Options](#options) • [Better Auth 1.7 upgrade](#upgrading-to-better-auth-17) • [Migration](#migration-from-authjsnextauth) • [Emulator](#using-the-firestore-emulator)
-- **Example:** See [`/examples/minimal`](./examples/minimal) for a complete Next.js App Router example
+- **Examples:** [`/examples/minimal`](./examples/minimal) is a complete Next.js App Router app; [`/examples/cloud-functions`](./examples/cloud-functions) runs Better Auth on Express in a Firebase Cloud Function behind Firebase Hosting
 - **AI skill:** [`firestore-better-auth` on skills.sh](https://skills.sh/yultyyev/better-auth-firestore/firestore-better-auth) for Cursor, Claude Code, Codex & 70+ agents — `npx skills add yultyyev/better-auth-firestore` • [llms.txt](./llms.txt)
 
 > *"Use Firestore as the database for my Better Auth app."*
@@ -254,7 +254,7 @@ Every version above is exercised in CI (typecheck + build). TypeScript is an
 |---|---|---|
 | Node 22+ | ✅ | Required (active LTS and newer). `import` works throughout; `require()` needs 22.12+ — see below. |
 | Next.js on Vercel (Node.js runtime) | ✅ | Default serverless runtime — fully supported |
-| Cloud Functions / Cloud Run | ✅ | Provide `FIREBASE_*` creds |
+| Cloud Functions / Cloud Run | ✅ | Default credentials, no key. Behind Firebase Hosting, name the session cookie `__session`: see [the recipe](#usage-with-firebase-cloud-functions) |
 | Vercel Edge Runtime (`runtime = 'edge'`) | ❌ | Firebase Admin SDK requires Node.js |
 | Cloudflare Workers | ❌ | Firebase Admin SDK requires Node.js |
 
@@ -427,6 +427,65 @@ import { auth } from "@/lib/auth";
 
 export const { GET, POST } = toNextJsHandler(auth);
 ```
+
+### Usage with Firebase Cloud Functions
+
+Better Auth's Express integration inside a 2nd-gen `onRequest` function, served through a Firebase Hosting rewrite of `/api/**`:
+
+```ts
+// src/index.ts
+import { betterAuth } from "better-auth";
+import { toNodeHandler } from "better-auth/node";
+import { firestoreAdapter } from "better-auth-firestore";
+import express from "express";
+import { initializeApp } from "firebase-admin/app";
+import { getFirestore } from "firebase-admin/firestore";
+import { onInit } from "firebase-functions/v2/core";
+import { onRequest } from "firebase-functions/v2/https";
+import { defineSecret } from "firebase-functions/params";
+
+const betterAuthSecret = defineSecret("BETTER_AUTH_SECRET");
+
+let handler: ReturnType<typeof toNodeHandler>;
+// Secrets exist only at runtime: build Better Auth before the first request,
+// not when the Firebase CLI loads this file to deploy it.
+onInit(() => {
+  const baseURL = process.env.BETTER_AUTH_URL; // the Hosting site
+  const auth = betterAuth({
+    baseURL,
+    // Default credentials from Cloud Functions: no service-account key.
+    database: firestoreAdapter({ firestore: getFirestore(initializeApp()) }),
+    emailAndPassword: { enabled: true },
+    advanced: {
+      // Hosting passes only the `__session` cookie to the function. Without
+      // useSecureCookies: false, an https baseURL makes it `__Secure-__session`.
+      useSecureCookies: false,
+      cookies: {
+        session_token: {
+          name: "__session",
+          attributes: { secure: baseURL?.startsWith("https://") ?? true },
+        },
+      },
+    },
+  });
+  handler = toNodeHandler(auth);
+});
+
+const app = express();
+// No express.json() in front: Cloud Functions has already parsed the body.
+app.all("/api/auth/*splat", (req, res) => handler(req, res));
+
+export const api = onRequest({ secrets: [betterAuthSecret] }, app);
+```
+
+```jsonc
+// firebase.json
+"hosting": {
+  "rewrites": [{ "source": "/api/**", "function": { "functionId": "api" } }]
+}
+```
+
+Firebase Hosting strips every cookie except `__session` from requests it rewrites to a function ([docs](https://firebase.google.com/docs/hosting/manage-cache#using_cookies)), so with Better Auth's default cookie name every request after sign-up is signed out. The Hosting emulator forwards all cookies, so that only shows up after deploy. [`examples/cloud-functions`](./examples/cloud-functions) is the full app: emulator setup, deploy steps, what doesn't work behind the rewrite (OAuth `state`, cookie cache), calling the function URL directly, and bearer tokens for a frontend on another origin. CI runs it on the Functions and Hosting emulators.
 
 ### Usage in Node.js script
 
