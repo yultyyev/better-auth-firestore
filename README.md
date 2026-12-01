@@ -254,6 +254,7 @@ Every version above is exercised in CI (typecheck + build). TypeScript is an
 |---|---|---|
 | Node 22+ | ✅ | Required (active LTS and newer). `import` works throughout; `require()` needs 22.12+ — see below. |
 | Next.js on Vercel (Node.js runtime) | ✅ | Default serverless runtime — fully supported |
+| NestJS | ✅ | Mount Better Auth with `@thallesp/nestjs-better-auth` — see [Usage with NestJS](#usage-with-nestjs) |
 | Cloud Functions / Cloud Run | ✅ | Provide `FIREBASE_*` creds |
 | Vercel Edge Runtime (`runtime = 'edge'`) | ❌ | Firebase Admin SDK requires Node.js |
 | Cloudflare Workers | ❌ | Firebase Admin SDK requires Node.js |
@@ -427,6 +428,29 @@ import { auth } from "@/lib/auth";
 
 export const { GET, POST } = toNextJsHandler(auth);
 ```
+
+### Usage with NestJS
+
+Mount Better Auth with [`@thallesp/nestjs-better-auth`](https://github.com/ThallesP/nestjs-better-auth), the integration Better Auth's [NestJS guide](https://www.better-auth.com/docs/integrations/nestjs) uses, and pass it the Firestore-backed `auth` instance. Turn off Nest's body parser; Better Auth then answers on `/api/auth`.
+
+```ts
+// src/main.ts
+const app = await NestFactory.create(AppModule, {
+  bodyParser: false, // Required for Better Auth
+});
+```
+
+```ts
+// src/app.module.ts
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { auth } from "./auth.js";
+
+@Module({ imports: [AuthModule.forRoot({ auth })] })
+export class AppModule {}
+```
+
+[`examples/nestjs`](https://github.com/yultyyev/better-auth-firebase-auth/tree/main/examples/nestjs) in `better-auth-firebase-auth` is a complete NestJS app with this adapter and Firebase sign-in. Its CI test signs in through Nest against the Firebase Auth and Firestore emulators and checks the user, session and account documents.
 
 ### Usage in Node.js script
 
