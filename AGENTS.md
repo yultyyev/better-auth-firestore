@@ -155,8 +155,8 @@ Nothing publishes on merge. A maintainer runs the Release workflow by hand
 (`gh workflow run release.yml -R yultyyev/better-auth-firestore`), and
 `semantic-release` then publishes from the commits on `main` since the last tag:
 `feat` (minor), `fix` and `perf` (patch), `chore(security)` (patch), and a
-`BREAKING CHANGE` footer (major). `chore`, `test`, `ci` and `docs` never
-publish, and never appear in the changelog. See
+`BREAKING CHANGE` footer on any type (major). Without that footer, `chore`,
+`test`, `ci` and `docs` never publish, and never appear in the changelog. See
 [.github/RELEASE.md](./.github/RELEASE.md).
 
 Dependency bumps land as `chore(deps)` / `chore(deps-dev)` and are inert on

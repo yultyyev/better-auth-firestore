@@ -6,7 +6,7 @@ Releases run by hand. Merging to `main` publishes nothing; a maintainer dispatch
 gh workflow run release.yml -R yultyyev/better-auth-firestore
 ```
 
-**semantic-release** then picks the version from the **git commit messages** that landed on `main` since the last tag (several merged PRs become one release), and publishes nothing if none of them releases (see the table below). The workflow runs only on `main`. If something merges while it runs, semantic-release logs that the local branch is behind the remote and publishes nothing; dispatch again. Keep the workflow file named `release.yml`: npm Trusted Publishing is bound to it.
+**semantic-release** then picks the version from the **git commit messages** that landed on `main` since the last tag (several merged PRs become one release), and publishes nothing if none of them releases (see the table below). The workflow runs only on `main`. If `main` has moved past the dispatched commit by the time semantic-release starts, it logs that the local branch is behind the remote and publishes nothing; dispatch again. Keep the workflow file named `release.yml`: npm Trusted Publishing is bound to it.
 
 ## What ends up in the release notes
 
