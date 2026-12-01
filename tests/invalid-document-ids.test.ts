@@ -208,8 +208,8 @@ describe("ids that cannot be Firestore document ids", () => {
 		).resolves.toMatchObject({ id, email: "long@example.com" });
 	});
 
-	it.each(["__id123__", "__id-1__", "__id9223372036854775807__"])(
-		"reads and creates the imported Datastore numeric id %s",
+	it.each(["__id123__", "__id-1__", "__id9223372036854775807__", "____"])(
+		"reads and creates the id %s, which Firestore accepts",
 		async (id) => {
 			const { adapter } = await auth.$context;
 			await adapter.create({

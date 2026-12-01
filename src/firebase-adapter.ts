@@ -350,6 +350,8 @@ function asUniqueViolation(error: unknown, target: string): unknown {
  * Firestore's rules for a document id
  * (https://firebase.google.com/docs/firestore/quotas#collections_documents_and_fields):
  * no `/`, not `.` or `..`, not `__.*__`, valid UTF-8, at most 1,500 bytes.
+ * Firestore reserves `__.*__` only with something between the underscores,
+ * across line breaks too: the emulator accepts `____` and rejects `__a\nb__`.
  * `__id<n>__` is allowed: Firestore names an imported Datastore entity with
  * the numeric id n that way. Firestore also accepts undocumented `__esc…__`
  * escapes of other Datastore key names; those are treated as reserved.
@@ -365,7 +367,7 @@ function isDocumentId(id: string): boolean {
 		id !== "." &&
 		id !== ".." &&
 		!id.includes("/") &&
-		!(/^__.*__$/s.test(id) && !isDatastoreNumericId(id)) &&
+		!(/^__.+__$/s.test(id) && !isDatastoreNumericId(id)) &&
 		!/\p{Cs}/u.test(id) &&
 		Buffer.byteLength(id, "utf8") <= 1500
 	);
