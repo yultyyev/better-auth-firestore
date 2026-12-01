@@ -346,6 +346,45 @@ function asUniqueViolation(error: unknown, target: string): unknown {
 	return new Error(`Duplicate key: ${target} already exists (${message})`);
 }
 
+/**
+ * Firestore's rules for a document id
+ * (https://firebase.google.com/docs/firestore/quotas#collections_documents_and_fields):
+ * no `/`, not `.` or `..`, not `__.*__`, valid UTF-8, at most 1,500 bytes.
+ * Callers send ids better-auth passes through as is (an invitation id in a
+ * request body), and `collection.doc()` given one that breaks the rules either
+ * throws or names a different document than the one asked for (`a/` is `a`).
+ * No document can have such an id, so a lookup by one matches nothing and a
+ * create with one fails.
+ */
+function isDocumentId(id: string): boolean {
+	return (
+		id !== "" &&
+		id !== "." &&
+		id !== ".." &&
+		!id.includes("/") &&
+		!/^__.*__$/.test(id) &&
+		!/\p{Cs}/u.test(id) &&
+		Buffer.byteLength(id, "utf8") <= 1500
+	);
+}
+
+/** The document a create writes: keyed by `uniqueId`, the caller's id, or a new id. */
+function newDocumentRef(
+	col: FirebaseFirestore.CollectionReference,
+	model: string,
+	uniqueId: string | undefined,
+	idOverride: string | undefined,
+): FirebaseFirestore.DocumentReference {
+	if (uniqueId) return col.doc(uniqueId);
+	if (!idOverride) return col.doc();
+	if (!isDocumentId(idOverride)) {
+		throw new Error(
+			`[better-auth-firestore] cannot create ${model}: ${JSON.stringify(idOverride.slice(0, 64))} is not a valid Firestore document id`,
+		);
+	}
+	return col.doc(idOverride);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Transaction write buffer (per-transaction)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -704,10 +743,12 @@ function planGroup(group: WhereCondition[]): GroupPlan | null {
 			: [pin.value];
 		const docIds = [
 			...new Set(
-				values.filter((v): v is string => typeof v === "string" && v !== ""),
+				values.filter(
+					(v): v is string => typeof v === "string" && isDocumentId(v),
+				),
 			),
 		];
-		// Every document has a non-empty string id.
+		// Every document has an id that passes `isDocumentId`.
 		if (docIds.length === 0) return null;
 		return { docIds, server: [], memory: group.filter((w) => w !== pin) };
 	}
@@ -1176,11 +1217,7 @@ export const firestoreAdapter: (
 					mapper,
 				);
 				const uniqueId = uniqueKeyDocId(schema, model, docData, mapper);
-				const ref = uniqueId
-					? col.doc(uniqueId)
-					: idOverride
-						? col.doc(idOverride)
-						: col.doc();
+				const ref = newDocumentRef(col, model, uniqueId, idOverride);
 				const entry = buffer.stageCreate(model, ref, docData, normalizedData);
 				return { ...entry.appData };
 			},
@@ -1323,11 +1360,7 @@ export const firestoreAdapter: (
 						mapper,
 					);
 					const uniqueId = uniqueKeyDocId(schema, model, docData, mapper);
-					const ref = uniqueId
-						? col.doc(uniqueId)
-						: idOverride
-							? col.doc(idOverride)
-							: col.doc();
+					const ref = newDocumentRef(col, model, uniqueId, idOverride);
 					if (debugLogs) {
 						console.log(`[Firestore Adapter] CREATE ${model}:`, {
 							input: data,
