@@ -118,6 +118,7 @@ pnpm build         # Build the project (outputs to dist/)
 pnpm typecheck     # Typecheck src + tests without emitting
 pnpm test          # Run tests (requires FIRESTORE_EMULATOR_HOST)
 pnpm verify:pack   # Pack the tarball and import/type-check it from a scratch consumer (after pnpm build)
+pnpm test:example <name>  # Run examples/<name> on the packed build against the emulator (after pnpm build; needs Docker)
 pnpm lint          # Check for linting issues
 pnpm lint:fix      # Fix auto-fixable linting issues
 ```
@@ -135,9 +136,19 @@ docker run -d --rm -p 8080:8080 google/cloud-sdk:emulators \
 FIRESTORE_EMULATOR_HOST=localhost:8080 pnpm vitest run
 ```
 
-CI runs three things on every PR: the lint/build/test job as a matrix against the lockfile's Better Auth (1.7) and the latest 1.6 (`pnpm add -D better-auth@1.6`), each ending with `pnpm verify:pack`; and a `types` job that typechecks and builds under TypeScript 5, 6 and 7. Keep all of them green — the adapter promises to work with every combination.
+CI runs four things on every PR: the lint/build/test job as a matrix against the lockfile's Better Auth (1.7) and the latest 1.6 (`pnpm add -D better-auth@1.6`), each ending with `pnpm verify:pack`; a `types` job that typechecks and builds under TypeScript 5, 6 and 7; and an `example` job per folder under `examples/` (below). Keep all of them green — the adapter promises to work with every combination.
 
 `tests/conformance.test.ts` runs Better Auth's own adapter conformance suite (`@better-auth/test-utils/adapter`) in a separate emulator project. Keep `@better-auth/test-utils` on the same version as the `better-auth` devDependency; the file skips itself on the 1.6 job. Only `findMany - should select fields` is disabled, because `findMany` ignores `select`.
+
+`pnpm test:example <name>` (`scripts/test-example.sh`, assertions in `scripts/test-example.mjs`) is the integration test for each example app. It packs this repo's build and installs it into a temp copy of `examples/<name>`, failing unless that copy resolved the packed version, not the npm release. It then starts a Firestore emulator container (unless `FIRESTORE_EMULATOR_HOST` is set), runs `pnpm build` and `pnpm start`, and over HTTP checks five things:
+
+- sign-up sets a session cookie;
+- `get-session` returns the user;
+- the user, session and account documents exist;
+- `/protected` loads when signed in and redirects when signed out;
+- sign-out deletes the session.
+
+An example folder must build with `pnpm build`, serve with `pnpm start` on `$PORT`, mount Better Auth at `/api/auth`, guard `/protected` with the session, and read `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and the `FIREBASE_*` trio. The `list-examples` job finds every folder under `examples/`, so a new example only needs to meet that contract.
 
 ## Commit Messages
 

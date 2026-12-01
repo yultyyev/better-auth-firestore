@@ -159,7 +159,12 @@ pnpm test
 
 # Run tests in watch mode (if supported)
 pnpm test --watch
+
+# Run an example app (examples/<name>) on your build against the Firestore emulator (needs Docker)
+pnpm build && pnpm test:example <name>
 ```
+
+CI runs `pnpm test:example` for every folder under `examples/`, so a change that breaks an example fails its PR.
 
 ### Using the Firestore Emulator
 

@@ -66,6 +66,16 @@ Open [http://localhost:3000](http://localhost:3000) to see the example.
 - `components/register-form.tsx` - Registration form component
 - `app/(auth)/protected/page.tsx` - Example protected route
 
+## Integration test
+
+CI runs this example on every pull request, so nobody has to test it by hand. From the repository root (Docker required):
+
+```bash
+pnpm build && pnpm test:example <this folder's name>
+```
+
+The test installs the repository's packed build (not the npm release) into a copy of this folder and starts a Firestore emulator. It then runs `pnpm build` and `pnpm start`, and checks four things over HTTP: sign-up, `get-session`, `/protected` signed in and signed out, and sign-out. It also checks the documents the adapter wrote. The steps are in `scripts/test-example.sh` and `scripts/test-example.mjs`.
+
 ## Learn More
 
 - [better-auth Documentation](https://www.better-auth.com/docs)
