@@ -354,12 +354,13 @@ function asUniqueViolation(error: unknown, target: string): unknown {
  * across line breaks too: the emulator accepts `____` and rejects `__a\nb__`.
  * `__id<n>__` is allowed: Firestore names an imported Datastore entity with
  * the numeric id n that way. Firestore also accepts undocumented `__esc…__`
- * escapes of other Datastore key names; those are treated as reserved.
+ * and `__bytes…__` encodings of other imported Datastore key names; those
+ * count as reserved, so such a document can't be found by id.
  * Callers send ids better-auth passes through as is (an invitation id in a
  * request body), and `collection.doc()` given one that breaks the rules either
  * throws or names a different document than the one asked for (`a/` is `a`).
- * No document can have such an id, so a lookup by one matches nothing and a
- * create with one fails.
+ * Apart from those imports, no document can have such an id, so a lookup by
+ * one matches nothing and a create with one fails.
  */
 function isDocumentId(id: string): boolean {
 	return (
