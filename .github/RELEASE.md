@@ -1,6 +1,12 @@
 # Release Process
 
-Releases are automated via **semantic-release** on every push to `main`. The version bump is determined solely by the **git commit messages** that land on `main`.
+Releases run by hand. Merging to `main` publishes nothing; a maintainer dispatches the **Release** workflow when `main` is ready:
+
+```bash
+gh workflow run release.yml -R yultyyev/better-auth-firestore
+```
+
+**semantic-release** then picks the version from the **git commit messages** that landed on `main` since the last tag (several merged PRs become one release), and publishes nothing if none of them releases (see the table below). The workflow runs only on `main`. Keep the workflow file named `release.yml`: npm Trusted Publishing is bound to it.
 
 ## What ends up in the release notes
 
@@ -26,4 +32,4 @@ With **Squash and merge**, GitHub uses the **PR title** as the squash commit sub
 ## Branches
 
 - `main` → stable releases (`1.0.0`, `1.1.0`, …)
-- `next` → pre-releases (`1.1.0-alpha.1`, …)
+- `next` → pre-releases (`1.1.0-alpha.1`, …) in `.releaserc.json`, but the Release workflow runs only on `main`, so nothing publishes from `next`

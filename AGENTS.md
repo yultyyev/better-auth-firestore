@@ -149,6 +149,25 @@ Follow Conventional Commits:
 - `chore: description` — Build/tooling changes
 - `test: description` — Test changes
 
+### What publishes a release
+
+Nothing publishes on merge. A maintainer runs the Release workflow by hand
+(`gh workflow run release.yml -R yultyyev/better-auth-firestore`), and
+`semantic-release` then publishes from the commits on `main` since the last tag:
+`feat` (minor), `fix` and `perf` (patch), `chore(security)` (patch), and a
+`BREAKING CHANGE` footer (major). `chore`, `test`, `ci` and `docs` never
+publish, and never appear in the changelog. See
+[.github/RELEASE.md](./.github/RELEASE.md).
+
+Dependency bumps land as `chore(deps)` / `chore(deps-dev)` and are inert on
+purpose: the package ships only `dist/` and `bin/` and declares every runtime
+dependency as a peer, so a bump cannot change the published artifact. Merge
+Dependabot PRs as-is.
+
+Use `fix(deps):` or `chore(security):` when a change *should* reach consumers --
+a `peerDependencies` range change, or a rebuild worth publishing. Those cut a
+patch.
+
 ## References
 
 - [Better Auth Documentation](https://www.better-auth.com/docs)
