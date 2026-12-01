@@ -59,7 +59,7 @@ trap cleanup EXIT
 wait_for() {
 	local what="$1" url="$2"
 	for _ in $(seq 1 60); do
-		if curl -s -o /dev/null "$url"; then return 0; fi
+		if curl -s -o /dev/null --max-time 5 "$url"; then return 0; fi
 		sleep 1
 	done
 	echo "error: $what did not answer at $url within 60s" >&2
@@ -90,11 +90,11 @@ fi
 
 if [[ -z "${FIRESTORE_EMULATOR_HOST:-}" ]]; then
 	echo "==> starting the Firestore emulator on port $EMULATOR_PORT"
-	docker run -d --rm --name "$CONTAINER" -p "$EMULATOR_PORT:8080" \
+	docker run -d --rm --name "$CONTAINER" -p "127.0.0.1:$EMULATOR_PORT:8080" \
 		gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators \
 		gcloud beta emulators firestore start --host-port=0.0.0.0:8080 >/dev/null
 	STARTED_CONTAINER=1
-	export FIRESTORE_EMULATOR_HOST="localhost:$EMULATOR_PORT"
+	export FIRESTORE_EMULATOR_HOST="127.0.0.1:$EMULATOR_PORT"
 fi
 wait_for "the Firestore emulator" "http://$FIRESTORE_EMULATOR_HOST"
 
@@ -114,11 +114,17 @@ echo "==> building examples/$EXAMPLE"
 pnpm build >"$WORK/build.log" 2>&1 || { tail -60 "$WORK/build.log" >&2; exit 1; }
 
 echo "==> starting examples/$EXAMPLE on port $PORT"
+# Something already answering there would receive every assertion instead.
+if curl -s -o /dev/null --max-time 5 "$BETTER_AUTH_URL"; then
+	echo "error: port $PORT is already in use; set EXAMPLE_PORT" >&2
+	exit 1
+fi
 set -m
 pnpm start >"$WORK/server.log" 2>&1 &
 SERVER_PID=$!
 set +m
 wait_for "examples/$EXAMPLE" "$BETTER_AUTH_URL"
+kill -0 "$SERVER_PID" 2>/dev/null || { echo "error: examples/$EXAMPLE exited after starting" >&2; exit 1; }
 
 echo "==> running the assertions"
 node "$REPO_ROOT/scripts/test-example.mjs"

@@ -146,7 +146,8 @@ CI runs four things on every PR: the lint/build/test job as a matrix against the
 - `get-session` returns the user;
 - the user, session and account documents exist;
 - `/protected` loads when signed in and redirects when signed out;
-- sign-out deletes the session.
+- sign-out deletes the session;
+- email/password sign-in starts a new one.
 
 An example folder must build with `pnpm build`, serve with `pnpm start` on `$PORT`, mount Better Auth at `/api/auth`, guard `/protected` with the session, and read `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and the `FIREBASE_*` trio. The `list-examples` job finds every folder under `examples/`, so a new example only needs to meet that contract.
 

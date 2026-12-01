@@ -106,5 +106,17 @@ await step("sign-out clears the session", async () => {
 	assert.ok([302, 303, 307, 308].includes(protectedRes.status), "/protected still loads after sign-out");
 });
 
+await step("sign-in with email and password starts a new session", async () => {
+	const res = await post("/api/auth/sign-in/email", { email, password });
+	const text = await res.text();
+	assert.equal(res.status, 200, `sign-in: HTTP ${res.status} ${text}`);
+	cookie = cookieHeader(res);
+	assert.ok(cookie.includes("session_token"), `sign-in set no session cookie: ${cookie}`);
+	const session = await (await get("/api/auth/get-session", cookie)).json();
+	assert.equal(session?.user?.id, userId);
+	const sessions = await db.collection("sessions").where("userId", "==", userId).get();
+	assert.equal(sessions.size, 1, `expected 1 session after sign-in, found ${sessions.size}`);
+});
+
 console.log("==> example integration test passed");
 process.exit(0);
