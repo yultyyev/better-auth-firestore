@@ -7,6 +7,8 @@ import { initFirestore } from "../src/firestore";
 // Firestore document ids have constraints
 // (https://firebase.google.com/docs/firestore/quotas#collections_documents_and_fields):
 // no `/`, not `.` or `..`, not `__.*__`, valid UTF-8, at most 1,500 bytes.
+// `__id<n>__` (n a nonzero signed 64-bit integer) is the `__.*__` id that
+// Firestore documents: an imported Datastore entity with a numeric id.
 // better-auth passes ids that callers send straight to the adapter: an
 // invitation id in a request body, an organization id in a query string.
 // No document can have an id that breaks those rules, so a lookup by one
@@ -20,16 +22,26 @@ const COLLECTIONS = {
 	verificationTokens: "di_verifications",
 };
 
-const INVALID_IDS: [string, string][] = [
-	["a slash", "a/b"],
-	["an empty segment", "a//b"],
-	["a trailing slash", "a/"],
-	["a nested document path", "u1/orders/o1"],
-	["`.`", "."],
-	["`..`", ".."],
-	["a reserved `__.*__` name", "__id__"],
-	["a lone surrogate", "a\uD800b"],
-	["more than 1,500 bytes", "é".repeat(751)],
+// `reaches`: the document, under the users collection, that
+// `collection.doc(id)` names for this id. A lookup must not touch it.
+const INVALID_IDS: { label: string; id: string; reaches?: string }[] = [
+	{ label: "a slash", id: "a/b" },
+	{ label: "an empty segment", id: "a//b" },
+	{ label: "a trailing slash", id: "a/", reaches: "a" },
+	{
+		label: "a multi-segment path",
+		id: "u1/orders/o1",
+		reaches: "u1/orders/o1",
+	},
+	{ label: "`.`", id: "." },
+	{ label: "`..`", id: ".." },
+	{ label: "a reserved `__.*__` name", id: "__id__" },
+	{ label: "a reserved name with a line break", id: "__a\nb__" },
+	{ label: "a zero numeric id", id: "__id0__" },
+	{ label: "a numeric id with a leading zero", id: "__id01__" },
+	{ label: "a numeric id past 64 bits", id: "__id9223372036854775808__" },
+	{ label: "a lone surrogate", id: "a\uD800b", reaches: "a\uFFFDb" },
+	{ label: "more than 1,500 bytes", id: "é".repeat(751) },
 ];
 
 describe("ids that cannot be Firestore document ids", () => {
@@ -54,15 +66,6 @@ describe("ids that cannot be Firestore document ids", () => {
 		updatedAt: new Date(),
 	});
 
-	// A document under the users collection that is not a user: what a lookup
-	// by `u1/orders/o1` would reach if the id went into a document path as is.
-	const nested = () =>
-		db.collection(COLLECTIONS.users).doc("u1").collection("orders").doc("o1");
-
-	beforeEach(async () => {
-		await nested().set(userData("nested@example.com"));
-	});
-
 	afterEach(async () => {
 		for (const name of [
 			...Object.values(COLLECTIONS),
@@ -76,7 +79,21 @@ describe("ids that cannot be Firestore document ids", () => {
 
 	const byId = (id: string) => [{ field: "id", value: id }];
 
-	describe.each(INVALID_IDS)("an id with %s", (_label, id) => {
+	describe.each(INVALID_IDS)("an id with $label", ({ id, reaches }) => {
+		const decoy = () =>
+			reaches ? db.collection(COLLECTIONS.users).doc(reaches) : undefined;
+		const expectDecoyUntouched = async () => {
+			const ref = decoy();
+			if (!ref) return;
+			const snap = await ref.get();
+			expect(snap.exists).toBe(true);
+			expect(snap.get("name")).toBe("decoy@example.com");
+		};
+
+		beforeEach(async () => {
+			await decoy()?.set(userData("decoy@example.com"));
+		});
+
 		it("matches nothing in every read and write", async () => {
 			const { adapter } = await auth.$context;
 			const kept = await adapter.create<{ id: string }>({
@@ -134,9 +151,7 @@ describe("ids that cannot be Firestore document ids", () => {
 				).resolves.toBeNull();
 			}
 
-			const nestedDoc = await nested().get();
-			expect(nestedDoc.exists).toBe(true);
-			expect(nestedDoc.get("name")).toBe("nested@example.com");
+			await expectDecoyUntouched();
 			expect(
 				await adapter.findOne({ model: "user", where: byId(kept.id) }),
 			).toMatchObject({ name: "kept@example.com" });
@@ -154,7 +169,7 @@ describe("ids that cannot be Firestore document ids", () => {
 				count: await tx.count({ model: "user", where: byId(id) }),
 			}));
 			expect(result).toEqual({ found: null, updated: null, count: 0 });
-			expect((await nested().get()).get("name")).toBe("nested@example.com");
+			await expectDecoyUntouched();
 		});
 
 		it("cannot be created", async () => {
@@ -171,9 +186,12 @@ describe("ids that cannot be Firestore document ids", () => {
 			await expect(
 				adapter.transaction(async (tx) => create(tx)),
 			).rejects.toThrow(/is not a valid Firestore document id/);
-			expect((await nested().get()).get("name")).toBe("nested@example.com");
-			const users = await db.collection(COLLECTIONS.users).get();
-			expect(users.size).toBe(0);
+			await expectDecoyUntouched();
+			const created = await db
+				.collection(COLLECTIONS.users)
+				.where("email", "==", "created@example.com")
+				.get();
+			expect(created.size).toBe(0);
 		});
 	});
 
@@ -189,6 +207,27 @@ describe("ids that cannot be Firestore document ids", () => {
 			adapter.findOne({ model: "user", where: byId(id) }),
 		).resolves.toMatchObject({ id, email: "long@example.com" });
 	});
+
+	it.each(["__id123__", "__id-1__", "__id9223372036854775807__"])(
+		"reads and creates the imported Datastore numeric id %s",
+		async (id) => {
+			const { adapter } = await auth.$context;
+			await adapter.create({
+				model: "user",
+				data: { id, ...userData("datastore@example.com") },
+				forceAllowId: true,
+			});
+			await expect(
+				adapter.findOne({ model: "user", where: byId(id) }),
+			).resolves.toMatchObject({ id, email: "datastore@example.com" });
+			await expect(
+				adapter.findMany({
+					model: "user",
+					where: [{ field: "id", operator: "in", value: [id, "__id__"] }],
+				}),
+			).resolves.toEqual([expect.objectContaining({ id })]);
+		},
+	);
 
 	it("answers an invitation lookup by such an id with 'not found'", async () => {
 		const res = await auth.api.signUpEmail({

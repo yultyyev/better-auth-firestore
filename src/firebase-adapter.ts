@@ -350,6 +350,9 @@ function asUniqueViolation(error: unknown, target: string): unknown {
  * Firestore's rules for a document id
  * (https://firebase.google.com/docs/firestore/quotas#collections_documents_and_fields):
  * no `/`, not `.` or `..`, not `__.*__`, valid UTF-8, at most 1,500 bytes.
+ * `__id<n>__` is allowed: Firestore names an imported Datastore entity with
+ * the numeric id n that way. Firestore also accepts undocumented `__esc…__`
+ * escapes of other Datastore key names; those are treated as reserved.
  * Callers send ids better-auth passes through as is (an invitation id in a
  * request body), and `collection.doc()` given one that breaks the rules either
  * throws or names a different document than the one asked for (`a/` is `a`).
@@ -362,10 +365,18 @@ function isDocumentId(id: string): boolean {
 		id !== "." &&
 		id !== ".." &&
 		!id.includes("/") &&
-		!/^__.*__$/.test(id) &&
+		!(/^__.*__$/s.test(id) && !isDatastoreNumericId(id)) &&
 		!/\p{Cs}/u.test(id) &&
 		Buffer.byteLength(id, "utf8") <= 1500
 	);
+}
+
+/** `__id<n>__`, n a nonzero signed 64-bit integer, as Firestore accepts it. */
+function isDatastoreNumericId(id: string): boolean {
+	const n = /^__id(-?[1-9][0-9]{0,18})__$/.exec(id)?.[1];
+	if (n === undefined) return false;
+	const value = BigInt(n);
+	return value >= -(2n ** 63n) && value < 2n ** 63n;
 }
 
 /** The document a create writes: keyed by `uniqueId`, the caller's id, or a new id. */
