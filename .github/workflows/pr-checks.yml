@@ -19,10 +19,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # "lockfile" runs against the pinned devDependency (1.7.x). The adapter
-        # also supports Better Auth 1.6 from the same codebase, so the suite
-        # runs against the latest 1.6 release too.
-        better-auth: ["lockfile", "1.6"]
+        # "lockfile" runs against the pinned devDependency (1.7.x). "1.7"
+        # resolves to the newest 1.7 release on npm, so a Better Auth release
+        # that breaks the adapter fails here before the lockfile moves to it.
+        # The adapter also supports Better Auth 1.6 from the same codebase, so
+        # the suite runs against the latest 1.6 release too.
+        better-auth: ["lockfile", "1.6", "1.7"]
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -44,8 +46,21 @@ jobs:
       - name: Use better-auth ${{ matrix.better-auth }}
         if: matrix.better-auth != 'lockfile'
         run: |
-          pnpm add -D better-auth@${{ matrix.better-auth }}
+          # Pin the newest release of the line as an exact devDependency.
+          # `pnpm add -D better-auth@1.7` would keep the lockfile's 1.7.x (it
+          # already satisfies the range) and keeps the existing caret, which
+          # `pnpm verify:pack` then resolves to the newest 1.x for every job.
+          version=$(npm view "better-auth@${{ matrix.better-auth }}" version --json \
+            | node -p "[].concat(JSON.parse(require('fs').readFileSync(0, 'utf8'))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).pop()")
+          npm pkg set "devDependencies.better-auth=$version"
+          # The conformance suite ships with each Better Auth release; run the
+          # one that matches. It skips itself on 1.6.
+          if [ "${{ matrix.better-auth }}" != "1.6" ]; then
+            npm pkg set "devDependencies.@better-auth/test-utils=$version"
+          fi
+          pnpm install --no-frozen-lockfile
           node -p "'better-auth ' + require('./node_modules/better-auth/package.json').version"
+          node -p "'@better-auth/test-utils ' + require('./node_modules/@better-auth/test-utils/package.json').version"
 
       - name: Lint
         run: pnpm lint

@@ -1,0 +1,48 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      # Better Auth gets its own PR, so a release that breaks the adapter
+      # fails CI on a PR about Better Auth alone. test-utils ships with each
+      # Better Auth release and must stay on the same version (it runs the
+      # conformance suite), so they move in one PR.
+      better-auth:
+        patterns:
+          - "better-auth"
+          - "@better-auth/*"
+      dev-dependencies:
+        dependency-type: development
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "better-auth"
+          - "@better-auth/*"
+        # Majors arrive as their own PRs, so one breaking major can't hold
+        # back every minor and patch bump.
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # The devDependency stays on the oldest supported TypeScript major (the
+      # peer range starts at ^5.0.0); CI's `types` job installs 5, 6 and 7 on
+      # top of it.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+      include: scope
