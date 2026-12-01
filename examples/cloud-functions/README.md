@@ -2,7 +2,7 @@
 
 [Better Auth](https://www.better-auth.com/) on Express, running as a 2nd-gen Cloud Function (`onRequest`) and storing users, sessions and accounts in Firestore through [`better-auth-firestore`](https://github.com/yultyyev/better-auth-firestore). Firebase Hosting serves the pages and rewrites `/api/**` to the function, so the site and the API share one origin.
 
-- Sign-in is Better Auth email/password. For Firebase Authentication (Phone, Google, Apple), add [`better-auth-firebase-auth`](https://github.com/yultyyev/better-auth-firebase-auth).
+- Sign-in is Better Auth email/password. For Firebase Authentication (phone OTP, Google, email/password), add [`better-auth-firebase-auth`](https://github.com/yultyyev/better-auth-firebase-auth).
 - No service-account key: Cloud Functions gives the Admin SDK default credentials for its project.
 - The session cookie is named `__session`, the only cookie Firebase Hosting passes to a function. See [Cookies behind Firebase Hosting](#cookies-behind-firebase-hosting).
 
@@ -32,16 +32,23 @@ Open http://127.0.0.1:5002/login, sign up, and you land on `/protected`. The use
 
 ## Deploy
 
-Cloud Functions needs the Blaze plan, and the project needs a Firestore database.
+Cloud Functions needs the Blaze plan, and the project needs a Firestore database. The Firebase CLI is a dev dependency here, so run it through `pnpm exec`.
 
 ```bash
-firebase use --add                       # pick your project
-cp .env.example .env                     # set BETTER_AUTH_URL=https://<project-id>.web.app
-firebase functions:secrets:set BETTER_AUTH_SECRET
+pnpm exec firebase login
+pnpm exec firebase use --add                       # pick your project
+cp .env.example .env                               # set BETTER_AUTH_URL=https://<project-id>.web.app
+pnpm exec firebase functions:secrets:set BETTER_AUTH_SECRET
 pnpm run deploy
 ```
 
+The function runs as the project's default compute service account, which Google Cloud makes a project Editor. If your organization turns that automatic grant off, give the account `roles/datastore.user` so it can read and write Firestore.
+
+`@google-cloud/functions-framework` is a dependency even though the code never imports it: Cloud Build refuses a pnpm project without it.
+
 The function reads `BETTER_AUTH_SECRET` as a [Cloud Functions secret](https://firebase.google.com/docs/functions/config-env#secret-manager). Secrets only exist at runtime, which is why `src/index.ts` builds the Better Auth instance in `onInit` instead of at the top level: the Firebase CLI loads the module without them to find the functions it deploys.
+
+**Rate limiting needs the client IP.** On Cloud Functions, `X-Forwarded-For` is a list of the client and the proxies in front of the function ([Cloud Functions headers](https://cloud.google.com/functions/docs/reference/headers)), and Better Auth 1.7.29 ignores a list unless `advanced.ipAddress.trustedProxies` names those proxies. Without it, Better Auth logs `Rate limiting could not determine a client IP` and counts every visitor in one bucket per path: past three sign-ins or sign-ups in ten seconds on one instance, everyone gets `429`. After the first deploy, check the function logs for that warning and set [`advanced.ipAddress`](https://www.better-auth.com/docs/concepts/rate-limit#connecting-ip-address) to match the headers your deployment receives. The example leaves it unset because the right value depends on the deployment.
 
 Better Auth's collections hold session tokens. The Admin SDK bypasses Firestore security rules, so keep the rules closed to client SDKs: see [Minimal Firestore Security Rules](https://github.com/yultyyev/better-auth-firestore#minimal-firestore-security-rules-serveradmin-only).
 
@@ -93,6 +100,8 @@ import { createAuthClient } from "better-auth/client";
 export const authClient = createAuthClient({
   baseURL: "https://your-project-id.web.app",
   fetchOptions: {
+    // The token replaces the cookie, and the function's CORS allows no credentials.
+    credentials: "omit",
     onSuccess: (ctx) => {
       const token = ctx.response.headers.get("set-auth-token");
       if (token) localStorage.setItem("bearer_token", token);
@@ -123,6 +132,6 @@ The test installs the repository's packed build (not the npm release) into a cop
 - `/protected` loads when signed in and redirects when signed out;
 - sign-out deletes the session;
 - email/password sign-in starts a new one;
-- the bearer token from sign-in authenticates a request from another origin with no cookie.
+- a frontend on another origin passes the CORS preflight, signs in, reads `set-auth-token`, and that token alone authenticates `get-session`.
 
 The steps are in `scripts/test-example.sh` and `scripts/test-example.mjs`.

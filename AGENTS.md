@@ -149,7 +149,7 @@ CI runs four things on every PR: the lint/build/test job as a matrix against the
 - `/protected` loads when signed in and redirects when signed out;
 - sign-out deletes the session;
 - email/password sign-in starts a new one;
-- for an example with Better Auth's bearer plugin (it answers sign-in with `set-auth-token`), the token alone authenticates a request from `BETTER_AUTH_TRUSTED_ORIGINS`, and CORS allows that origin.
+- for an example with Better Auth's bearer plugin (it answers sign-in with `set-auth-token`), a frontend on `BETTER_AUTH_TRUSTED_ORIGINS` passes the CORS preflight, signs in, can read `set-auth-token`, and that token alone authenticates `get-session`. Without the header the step logs a skip.
 
 An example folder must build with `pnpm build`, serve with `pnpm start` on `$PORT`, mount Better Auth at `/api/auth`, guard `/protected` with the session, and read `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and the `FIREBASE_*` trio. The `list-examples` job finds every folder under `examples/`, so a new example only needs to meet that contract.
 

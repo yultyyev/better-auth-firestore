@@ -135,18 +135,41 @@ await step("sign-in with email and password starts a new session", async () => {
 });
 
 // Only for an example with Better Auth's bearer plugin, which answers sign-in
-// with a `set-auth-token` header.
+// with a `set-auth-token` header. A skip is logged, not silent.
 if (bearerToken) {
-	await step("a frontend on another origin signs in with the bearer token alone", async () => {
+	await step("a frontend on another origin signs in and uses the bearer token alone", async () => {
 		const frontend = process.env.BETTER_AUTH_TRUSTED_ORIGINS?.split(",")[0];
 		assert.ok(frontend, "BETTER_AUTH_TRUSTED_ORIGINS is not set");
-		const res = await fetch(new URL("/api/auth/get-session", base), {
-			headers: { authorization: `Bearer ${bearerToken}`, origin: frontend },
+		const signInURL = new URL("/api/auth/sign-in/email", base);
+		const preflight = await fetch(signInURL, {
+			method: "OPTIONS",
+			headers: {
+				origin: frontend,
+				"access-control-request-method": "POST",
+				"access-control-request-headers": "content-type",
+			},
 		});
-		assert.equal(res.headers.get("access-control-allow-origin"), frontend, "CORS does not allow the frontend");
-		assert.match(res.headers.get("access-control-expose-headers") ?? "", /set-auth-token/i);
-		assert.equal((await res.json())?.user?.id, userId, "the bearer token did not authenticate");
+		assert.ok(preflight.ok, `CORS preflight: HTTP ${preflight.status}`);
+		assert.equal(preflight.headers.get("access-control-allow-origin"), frontend, "CORS preflight does not allow the frontend");
+		// No cookie, as from a browser with credentials: "omit": the token is the session.
+		const signIn = await fetch(signInURL, {
+			method: "POST",
+			headers: { "content-type": "application/json", origin: frontend },
+			body: JSON.stringify({ email, password }),
+		});
+		const text = await signIn.text();
+		assert.equal(signIn.status, 200, `cross-origin sign-in: HTTP ${signIn.status} ${text}`);
+		assert.equal(signIn.headers.get("access-control-allow-origin"), frontend, "CORS does not allow the frontend");
+		assert.match(signIn.headers.get("access-control-expose-headers") ?? "", /set-auth-token/i, "the frontend cannot read set-auth-token");
+		const token = signIn.headers.get("set-auth-token");
+		assert.ok(token, "cross-origin sign-in sent no set-auth-token");
+		const session = await fetch(new URL("/api/auth/get-session", base), {
+			headers: { authorization: `Bearer ${token}`, origin: frontend },
+		});
+		assert.equal((await session.json())?.user?.id, userId, "the bearer token did not authenticate");
 	});
+} else {
+	console.log("    --  skipped: a frontend on another origin (sign-in sent no set-auth-token)");
 }
 
 console.log("==> example integration test passed");
