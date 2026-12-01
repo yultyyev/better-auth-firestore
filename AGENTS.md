@@ -33,7 +33,7 @@ src/
 tests/
   *.test.ts              # Vitest integration tests (run against Firestore Emulator)
 examples/
-  minimal/               # Minimal Next.js App Router example
+  nextjs/                # Next.js App Router example
 scripts/                 # Build/release scripts
 ```
 
