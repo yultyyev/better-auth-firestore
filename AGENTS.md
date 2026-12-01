@@ -140,7 +140,7 @@ CI runs four things on every PR: the lint/build/test job as a matrix against the
 
 `tests/conformance.test.ts` runs Better Auth's own adapter conformance suite (`@better-auth/test-utils/adapter`) in a separate emulator project. Keep `@better-auth/test-utils` on the same version as the `better-auth` devDependency; the file skips itself on the 1.6 job. Only `findMany - should select fields` is disabled, because `findMany` ignores `select`.
 
-`pnpm test:example <name>` (`scripts/test-example.sh`, assertions in `scripts/test-example.mjs`) is the integration test for each example app. It packs this repo's build and installs it into a temp copy of `examples/<name>`, failing unless that copy resolved the packed version, not the npm release. It then starts a Firestore emulator container (unless `FIRESTORE_EMULATOR_HOST` is set), runs `pnpm build` and `pnpm start`, and over HTTP checks five things:
+`pnpm test:example <name>` (`scripts/test-example.sh`, assertions in `scripts/test-example.mjs`) is the integration test for each example app. It packs this repo's build and installs it into a temp copy of `examples/<name>`, failing unless that copy resolved the packed version, not the npm release. It then starts a Firestore emulator container (unless `FIRESTORE_EMULATOR_HOST` is set), runs `pnpm build` and `pnpm start`, and checks over HTTP that:
 
 - sign-up sets a session cookie;
 - `get-session` returns the user;
