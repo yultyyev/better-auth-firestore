@@ -773,7 +773,9 @@ async function queryServer(
 	for (const chunk of getChunkedWhereClauses(conditions)) {
 		let q = buildQuery(col, chunk ?? [], mapper);
 		if (limit !== undefined) q = q.limit(limit - docs.length);
-		docs.push(...(await reader.query(q)));
+		// A loop, not `push(...)`: spreading a whole-collection read passes
+		// one argument per document and throws a RangeError past ~10^5.
+		for (const doc of await reader.query(q)) docs.push(doc);
 		if (limit !== undefined && docs.length >= limit) break;
 	}
 	return docs;
@@ -903,9 +905,10 @@ async function serverSortField(
 	if (field === "id")
 		return direction === "desc" ? undefined : FieldPath.documentId();
 	const dbField = mapper.toDb(field);
+	// The probe orders the way the page will, so it uses the same index.
 	const [all, withField] = await Promise.all([
 		query.count().get(),
-		query.orderBy(dbField).count().get(),
+		query.orderBy(dbField, direction).count().get(),
 	]);
 	return all.data().count === withField.data().count ? dbField : undefined;
 }
