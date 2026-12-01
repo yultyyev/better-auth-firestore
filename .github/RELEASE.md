@@ -6,7 +6,7 @@ Releases run by hand. Merging to `main` publishes nothing; a maintainer dispatch
 gh workflow run release.yml -R yultyyev/better-auth-firestore
 ```
 
-**semantic-release** then picks the version from the **git commit messages** that landed on `main` since the last tag (several merged PRs become one release), and publishes nothing if none of them releases (see the table below). The workflow runs only on `main`. Keep the workflow file named `release.yml`: npm Trusted Publishing is bound to it.
+**semantic-release** then picks the version from the **git commit messages** that landed on `main` since the last tag (several merged PRs become one release), and publishes nothing if none of them releases (see the table below). The workflow runs only on `main`. If something merges while it runs, semantic-release logs that the local branch is behind the remote and publishes nothing; dispatch again. Keep the workflow file named `release.yml`: npm Trusted Publishing is bound to it.
 
 ## What ends up in the release notes
 
@@ -24,7 +24,7 @@ With **Squash and merge**, GitHub uses the **PR title** as the squash commit sub
 | `feat: …` | **minor** bump |
 | `fix: …` / `fix(scope): …` | **patch** bump |
 | `chore(security): …` | **patch** bump (custom rule) |
-| `feat!: …` or commit footer `BREAKING CHANGE:` | **major** bump |
+| commit footer `BREAKING CHANGE:` (any type) | **major** bump. The `angular` preset doesn't parse `feat!:`, which releases **nothing**; use the footer. |
 | `docs:` / `ci:` / `test:` / `chore:` / `chore(deps):` / `refactor:` | **no release** |
 
 > With **Merge commit** or **Rebase and merge** the PR title is ignored — individual branch commit messages are used instead.

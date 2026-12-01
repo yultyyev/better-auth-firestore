@@ -5,6 +5,11 @@ name: Release
 on:
   workflow_dispatch:
 
+# Two dispatches would read the same last tag and race to publish it.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Release
