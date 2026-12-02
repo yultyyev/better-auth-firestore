@@ -1,0 +1,273 @@
+import { betterAuth } from "better-auth";
+import type { Firestore } from "firebase-admin/firestore";
+import { firestoreAdapter } from "../src";
+import { initFirestore } from "../src/firestore";
+
+// Firestore indexes only the first 1,500 bytes of a string
+// (https://firebase.google.com/docs/firestore/quotas#indexes). The emulator
+// rejects a query value of 1,500 UTF-8 bytes or more ("is too large to be
+// used in a query"), and production may return inconsistent results for
+// one. Documents can still store such values, and better-auth looks rows up
+// by values a caller sends (an email, a token). The adapter narrows such a
+// lookup by a prefix of the value and compares the whole value in memory.
+
+const COLLECTIONS = {
+	users: "lv_users",
+	sessions: "lv_sessions",
+	accounts: "lv_accounts",
+	verificationTokens: "lv_verifications",
+};
+
+const bytes = (s: string) => Buffer.byteLength(s, "utf8");
+
+// Two values that share their first 1,600 bytes: Firestore's index can't
+// tell them apart.
+const LONG = `${"a".repeat(1600)}@example.com`;
+const TWIN = `${"a".repeat(1600)}@example.org`;
+
+/**
+ * Wraps a Firestore instance so every `where()` the adapter sends is
+ * recorded as `field op`.
+ */
+function recordingFirestore(db: Firestore, filters: string[]): Firestore {
+	const wrapQuery = (q: any): any =>
+		new Proxy(q, {
+			get(target, prop) {
+				const value = Reflect.get(target, prop, target);
+				if (typeof value !== "function") return value;
+				return (...args: any[]) => {
+					if (prop === "where") filters.push(`${String(args[0])} ${args[1]}`);
+					const out = value.apply(target, args);
+					return out && typeof out === "object" && "where" in out
+						? wrapQuery(out)
+						: out;
+				};
+			},
+		});
+	return new Proxy(db, {
+		get(target, prop) {
+			const value = Reflect.get(target, prop, target);
+			if (typeof value !== "function") return value;
+			return (...args: any[]) => {
+				const out = value.apply(target, args);
+				return prop === "collection" ? wrapQuery(out) : out;
+			};
+		},
+	}) as Firestore;
+}
+
+describe("values too long for a Firestore query", () => {
+	const db: Firestore = initFirestore({
+		name: "test-long-values",
+		projectId: "test-long-values",
+	});
+	const auth = betterAuth({
+		database: firestoreAdapter({ firestore: db, collections: COLLECTIONS }),
+		emailAndPassword: { enabled: true },
+		secret: "test-secret-not-for-prod",
+		baseURL: "http://localhost",
+	});
+
+	const userData = (email: string, name = email.slice(-20)) => ({
+		email,
+		name,
+		emailVerified: false,
+		createdAt: new Date(),
+		updatedAt: new Date(),
+	});
+
+	afterEach(async () => {
+		for (const name of Object.values(COLLECTIONS))
+			await db.recursiveDelete(db.collection(name));
+	});
+
+	const byEmail = (email: string) => [{ field: "email", value: email }];
+
+	/** Creates the long value's row, its twin and a short one. */
+	const seed = async () => {
+		const { adapter } = await auth.$context;
+		const create = (email: string, name: string) =>
+			adapter.create<{ id: string }>({
+				model: "user",
+				data: userData(email, name),
+			});
+		return {
+			adapter,
+			real: await create(LONG, "real"),
+			twin: await create(TWIN, "twin"),
+			short: await create("short@example.com", "short"),
+		};
+	};
+
+	const nameOf = async (id: string) =>
+		(await db.collection(COLLECTIONS.users).doc(id).get()).get("name");
+
+	it("finds a long value exactly in every read and write", async () => {
+		const { adapter, real, twin, short } = await seed();
+
+		await expect(
+			adapter.findOne({ model: "user", where: byEmail(LONG) }),
+		).resolves.toMatchObject({ id: real.id, email: LONG });
+		const listed = await adapter.findMany<{ id: string }>({
+			model: "user",
+			where: [
+				{ field: "email", operator: "in", value: [LONG, "short@example.com"] },
+			],
+		});
+		expect(listed.map((r) => r.id).sort()).toEqual([real.id, short.id].sort());
+		await expect(
+			adapter.count({ model: "user", where: byEmail(LONG) }),
+		).resolves.toBe(1);
+		await expect(
+			adapter.update({
+				model: "user",
+				where: byEmail(LONG),
+				update: { name: "updated" },
+			}),
+		).resolves.toMatchObject({ id: real.id, name: "updated" });
+		await expect(
+			adapter.updateMany({
+				model: "user",
+				where: byEmail(LONG),
+				update: { name: "updated twice" },
+			}),
+		).resolves.toBe(1);
+		expect(await nameOf(real.id)).toBe("updated twice");
+		expect(await nameOf(twin.id)).toBe("twin");
+
+		// Required in 1.7; 1.6's adapter doesn't have it.
+		const native = adapter as unknown as {
+			consumeOne?: (args: object) => Promise<{ id: string } | null>;
+		};
+		if (native.consumeOne) {
+			await expect(
+				native.consumeOne({ model: "user", where: byEmail(LONG) }),
+			).resolves.toMatchObject({ id: real.id });
+		} else {
+			await adapter.delete({ model: "user", where: byEmail(LONG) });
+		}
+		await expect(
+			adapter.deleteMany({ model: "user", where: byEmail(LONG) }),
+		).resolves.toBe(0);
+		expect(await nameOf(twin.id)).toBe("twin");
+		await expect(
+			adapter.findOne({ model: "user", where: byEmail(TWIN) }),
+		).resolves.toMatchObject({ id: twin.id });
+	});
+
+	it("finds a long value exactly inside a transaction", async () => {
+		const { adapter, real, twin } = await seed();
+		const result = await adapter.transaction(async (tx) => ({
+			found: await tx.findOne<{ id: string }>({
+				model: "user",
+				where: byEmail(LONG),
+			}),
+			updated: await tx.update<{ id: string }>({
+				model: "user",
+				where: byEmail(LONG),
+				update: { name: "updated" },
+			}),
+			count: await tx.count({ model: "user", where: byEmail(LONG) }),
+		}));
+		expect(result).toEqual({
+			found: expect.objectContaining({ id: real.id }),
+			updated: expect.objectContaining({ id: real.id }),
+			count: 1,
+		});
+		expect(await nameOf(real.id)).toBe("updated");
+		expect(await nameOf(twin.id)).toBe("twin");
+	});
+
+	it("matches a long `starts_with` prefix", async () => {
+		const { adapter, real, twin } = await seed();
+		// The adapter's `starts_with` range adds 3 bytes to its upper bound.
+		for (const prefix of ["a".repeat(1497), "a".repeat(1600)]) {
+			const rows = await adapter.findMany<{ id: string }>({
+				model: "user",
+				where: [{ field: "email", operator: "starts_with", value: prefix }],
+			});
+			expect(rows.map((r) => r.id).sort()).toEqual([real.id, twin.id].sort());
+		}
+	});
+
+	it.each([
+		{ label: "1,499 bytes", value: "a".repeat(1499) },
+		{ label: "1,500 bytes", value: "a".repeat(1500) },
+		{ label: "two-byte characters", value: "é".repeat(800) },
+		{ label: "an emoji across the cut", value: `${"a".repeat(1497)}😀x` },
+		{ label: "the highest code point", value: "\u{10FFFF}".repeat(400) },
+	])("looks up a value of $label exactly", async ({ value }) => {
+		const { adapter } = await auth.$context;
+		const twinValue = `${value}!`;
+		const real = await adapter.create<{ id: string }>({
+			model: "user",
+			data: userData(value, "real"),
+		});
+		await adapter.create({ model: "user", data: userData(twinValue, "twin") });
+		const rows = await adapter.findMany<{ id: string }>({
+			model: "user",
+			where: byEmail(value),
+		});
+		expect(rows.map((r) => r.id)).toEqual([real.id]);
+	});
+
+	it("sends a lone long value as a range on one field, never as a filter Firestore rejects", async () => {
+		await seed();
+		const filters: string[] = [];
+		const recorder = firestoreAdapter({
+			firestore: recordingFirestore(db, filters),
+			collections: COLLECTIONS,
+		})({} as any) as any;
+		const sent = async (where: object[]) => {
+			filters.length = 0;
+			await recorder.findMany({ model: "user", where });
+			return [...filters];
+		};
+
+		expect(bytes("a".repeat(1499))).toBe(1499);
+		expect(await sent(byEmail("a".repeat(1499)))).toEqual(["email =="]);
+		expect(await sent(byEmail(LONG))).toEqual(["email >=", "email <"]);
+		// Another equality narrows the read; the long value is checked in memory.
+		expect(
+			await sent([
+				{ field: "email", value: LONG },
+				{ field: "name", value: "real" },
+			]),
+		).toEqual(["name =="]);
+		// A range next to it would need a composite index.
+		expect(
+			await sent([
+				{ field: "email", value: LONG },
+				{ field: "createdAt", operator: "lte", value: new Date() },
+			]),
+		).toEqual(["email >=", "email <"]);
+		// Each long element of an `in` list is read on its own.
+		expect(
+			await sent([
+				{
+					field: "email",
+					operator: "in",
+					value: ["short@example.com", LONG],
+				},
+			]),
+		).toEqual(["email in", "email >=", "email <"]);
+	});
+
+	it("signs up and signs in with a long email", async () => {
+		const email = `${"b".repeat(1600)}@example.com`;
+		await auth.api.signUpEmail({
+			body: { email, password: "password-123456", name: "Long" },
+		});
+		await expect(
+			auth.api.signInEmail({ body: { email, password: "password-123456" } }),
+		).resolves.toMatchObject({ user: { email } });
+		await expect(
+			auth.api.signInEmail({
+				body: {
+					email: `${"b".repeat(1600)}@example.org`,
+					password: "password-123456",
+				},
+			}),
+		).rejects.toMatchObject({ status: "UNAUTHORIZED" });
+	});
+});

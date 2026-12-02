@@ -745,6 +745,95 @@ const isRangeOperator = (op: string): boolean =>
 	op === "lte" ||
 	op === "starts_with";
 
+/**
+ * The longest string, in UTF-8 bytes, Firestore compares exactly in a query.
+ * Firestore indexes only the first 1,500 bytes of a value
+ * (https://firebase.google.com/docs/firestore/quotas#indexes): the emulator
+ * rejects a query value of 1,500 bytes or more ("is too large to be used in
+ * a query"), and production may return inconsistent results for one.
+ * Documents can still hold longer values, and better-auth looks rows up by
+ * values a caller sends (an email, a token).
+ */
+const MAX_QUERY_BYTES = 1499;
+
+/** Whether Firestore can be sent `value`, or each value of an `in` list, for `op`. */
+function fitsQuery(op: string, value: unknown): boolean {
+	// `applyOperator` bounds `starts_with` by `value + ""`, 3 bytes more.
+	const extra = op === "starts_with" ? 3 : 0;
+	return (Array.isArray(value) ? value : [value]).every(
+		(v) =>
+			typeof v !== "string" ||
+			Buffer.byteLength(v, "utf8") + extra <= MAX_QUERY_BYTES,
+	);
+}
+
+/**
+ * Firestore conditions that return every string starting with the longest
+ * prefix of `value` that fits a query: `>=` the prefix and `<` the smallest
+ * string after all of them. A string too long for a query is matched in
+ * memory, after a read of the documents that share that prefix.
+ */
+function prefixRange(field: string, value: string): WhereCondition[] {
+	// The upper bound can be one byte longer than the prefix.
+	const points: number[] = [];
+	let size = 0;
+	for (const char of value) {
+		const length = Buffer.byteLength(char, "utf8");
+		if (size + length > MAX_QUERY_BYTES - 1) break;
+		points.push(char.codePointAt(0) as number);
+		size += length;
+	}
+	const from = String.fromCodePoint(...points);
+	// Firestore orders strings by their UTF-8 bytes, which is code point order.
+	while (points.length > 0 && points[points.length - 1] === 0x10ffff)
+		points.pop();
+	const range: WhereCondition[] = [{ field, operator: "gte", value: from }];
+	if (points.length > 0) {
+		const next = (points.pop() as number) + 1;
+		points.push(next === 0xd800 ? 0xe000 : next);
+		range.push({
+			field,
+			operator: "lt",
+			value: String.fromCodePoint(...points),
+		});
+	}
+	return range;
+}
+
+/**
+ * Splits an AND group whose `in` list holds a value too long for a query
+ * into groups that each read one such value on its own (OR semantics:
+ * `readMatches` merges them), next to a group with the short values.
+ */
+function splitLongIn(group: WhereCondition[]): WhereCondition[][] {
+	const target = group.find(
+		(w) =>
+			w.field !== "id" &&
+			operatorOf(w) === "in" &&
+			Array.isArray(w.value) &&
+			!fitsQuery("in", w.value),
+	);
+	if (!target) return [group];
+	const values = target.value as unknown[];
+	const short = values.filter((v) => fitsQuery("eq", v));
+	const replace = (cond: WhereCondition) =>
+		group.map((w) => (w === target ? cond : w));
+	return [
+		...(short.length > 0
+			? [replace({ ...target, value: short as WhereCondition["value"] })]
+			: []),
+		...values
+			.filter((v) => !fitsQuery("eq", v))
+			.map((v) =>
+				replace({
+					...target,
+					operator: "eq",
+					value: v as WhereCondition["value"],
+				}),
+			),
+	];
+}
+
 /** Plans one AND group, or returns `null` when it cannot match a document. */
 function planGroup(group: WhereCondition[]): GroupPlan | null {
 	const pin = group.find(
@@ -768,7 +857,9 @@ function planGroup(group: WhereCondition[]): GroupPlan | null {
 	}
 
 	const serverSafe = (w: WhereCondition) =>
-		w.field !== "id" && w.mode !== "insensitive";
+		w.field !== "id" &&
+		w.mode !== "insensitive" &&
+		fitsQuery(operatorOf(w), w.value);
 	const equality: WhereCondition[] = [];
 	for (const w of group) {
 		const op = operatorOf(w);
@@ -790,6 +881,24 @@ function planGroup(group: WhereCondition[]): GroupPlan | null {
 		return {
 			server: equality,
 			memory: group.filter((w) => !equality.includes(w)),
+		};
+
+	// An equality or prefix too long for a query still narrows the read
+	// better than a range on another field would.
+	const long = group.find((w) => {
+		const op = operatorOf(w);
+		return (
+			(op === "eq" || op === "starts_with") &&
+			w.field !== "id" &&
+			w.mode !== "insensitive" &&
+			typeof w.value === "string" &&
+			!fitsQuery(op, w.value)
+		);
+	});
+	if (long)
+		return {
+			server: prefixRange(long.field, long.value as string),
+			memory: group,
 		};
 
 	const ranges = group.filter((w) => {
@@ -885,7 +994,9 @@ async function readMatches(
 	options: { limit?: number; overlay?: ReadOverlay } = {},
 ): Promise<Match[]> {
 	const { limit, overlay } = options;
-	const groups = where && where.length > 0 ? splitOrGroups(where) : [[]];
+	const groups = (
+		where && where.length > 0 ? splitOrGroups(where) : [[]]
+	).flatMap(splitLongIn);
 	const matches = new Map<string, Match>();
 	for (const group of groups) {
 		const plan = planGroup(group);
@@ -926,7 +1037,9 @@ function exactServerQuery(
 	where: WhereCondition[] | undefined,
 	mapper: FieldMapper,
 ): { query: FirebaseFirestore.Query; hasRange: boolean } | undefined {
-	const groups = where && where.length > 0 ? splitOrGroups(where) : [[]];
+	const groups = (
+		where && where.length > 0 ? splitOrGroups(where) : [[]]
+	).flatMap(splitLongIn);
 	const [group] = groups;
 	if (groups.length !== 1 || !group) return undefined;
 	const plan = planGroup(group);
