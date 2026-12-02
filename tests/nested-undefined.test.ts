@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { betterAuth } from "better-auth";
 import type { Firestore } from "firebase-admin/firestore";
 import { firestoreAdapter } from "../src";
@@ -149,6 +150,33 @@ describe("`undefined` inside a json value", () => {
 		});
 		expect(row?.prefs).toEqual(STORED);
 		expect(await storedPrefs(created.id)).toEqual(STORED);
+	});
+
+	it("treats array holes, `__proto__` keys and other realms the way Firestore does", async () => {
+		const { adapter } = await auth.$context;
+		const sparse = [1, , 3]; // a hole, not an `undefined`
+		const parsed = JSON.parse('{"__proto__": {"inherited": true}, "a": 1}');
+		parsed.dropped = undefined;
+		const foreign = runInNewContext("({ kept: 1, dropped: undefined })");
+		const row = await adapter.transaction((tx) =>
+			tx.create<{ id: string; prefs: Record<string, any> }>({
+				model: "user",
+				data: {
+					...userData("edge@example.com"),
+					prefs: { sparse, parsed, foreign },
+				},
+			}),
+		);
+		expect(row.prefs.sparse).toEqual([1, null, 3]);
+		expect(Object.getPrototypeOf(row.prefs.parsed)).toBe(Object.prototype);
+		expect(Object.keys(row.prefs.parsed).sort()).toEqual(["__proto__", "a"]);
+		expect(row.prefs.parsed.inherited).toBeUndefined();
+		expect({ ...row.prefs.foreign }).toEqual({ kept: 1 });
+		const stored = (
+			await db.collection(COLLECTIONS.users).doc(row.id).get()
+		).get("prefs");
+		expect(stored.sparse).toEqual([1, null, 3]);
+		expect({ ...stored.foreign }).toEqual({ kept: 1 });
 	});
 
 	it("lets a server-side updateUser call store such a value", async () => {

@@ -268,15 +268,32 @@ function normalizeSessionWriteData(
  * Timestamps, Firestore sentinels) are kept as they are.
  */
 function storableValue(value: unknown): unknown {
+	// `Array.from` visits holes too, which `JSON.stringify` writes as null.
 	if (Array.isArray(value))
-		return value.map((v) => (v === undefined ? null : storableValue(v)));
+		return Array.from(value, (v) =>
+			v === undefined ? null : storableValue(v),
+		);
 	if (!value || typeof value !== "object") return value;
-	// The plain objects Firestore stores as maps.
+	// The plain objects Firestore stores as maps (its own `isPlainObject`),
+	// including ones made in another realm.
 	const proto = Object.getPrototypeOf(value);
-	if (proto !== Object.prototype && proto !== null) return value;
+	if (
+		proto !== Object.prototype &&
+		proto !== null &&
+		value.constructor?.name !== "Object"
+	)
+		return value;
 	const result: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(value))
-		if (v !== undefined) result[k] = storableValue(v);
+	for (const [k, v] of Object.entries(value)) {
+		if (v === undefined) continue;
+		// Defined, not assigned: an own `__proto__` key must stay a key.
+		Object.defineProperty(result, k, {
+			value: storableValue(v),
+			enumerable: true,
+			writable: true,
+			configurable: true,
+		});
+	}
 	return result;
 }
 
