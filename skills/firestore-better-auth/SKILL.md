@@ -208,7 +208,7 @@ No credentials or service account needed when using the emulator.
 |---|---|
 | Node 22+ | ✅ Required (LTS+). ESM build; `require()` needs Node 22.12+ |
 | Next.js on Vercel (Node.js runtime) | ✅ Recommended |
-| Cloud Functions / Cloud Run | ✅ Default credentials, no key. Behind Firebase Hosting, name the session cookie `__session` with `advanced.useSecureCookies: false` (Hosting strips every other cookie; see [examples/cloud-functions](https://github.com/yultyyev/better-auth-firestore/tree/main/examples/cloud-functions)) |
+| Cloud Functions / Cloud Run | ✅ Default credentials, no key. Behind Firebase Hosting, name the session cookie `__session` with `advanced.useSecureCookies: false` (Hosting strips every other cookie) and read the client IP from `fastly-client-ip` (`advanced.ipAddress.ipAddressHeaders`) so rate limiting tells visitors apart (see [examples/cloud-functions](https://github.com/yultyyev/better-auth-firestore/tree/main/examples/cloud-functions)) |
 | Vercel Edge Runtime (`runtime = 'edge'`) | ❌ Admin SDK requires Node.js |
 | Cloudflare Workers | ❌ Admin SDK requires Node.js |
 

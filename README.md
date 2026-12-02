@@ -466,6 +466,9 @@ onInit(() => {
           attributes: { secure: baseURL?.startsWith("https://") ?? true },
         },
       },
+      // Behind Hosting, X-Forwarded-For lists a changing Google proxy too, so
+      // the rate limiter needs Hosting's Fastly-Client-IP to tell visitors apart.
+      ipAddress: { ipAddressHeaders: ["fastly-client-ip", "x-forwarded-for"] },
     },
   });
   handler = toNodeHandler(auth);
@@ -487,7 +490,7 @@ export const api = onRequest({ secrets: [betterAuthSecret] }, app);
 
 Firebase Hosting strips every cookie except `__session` from requests it rewrites to a function ([docs](https://firebase.google.com/docs/hosting/manage-cache#using_cookies)), so with Better Auth's default cookie name every request after sign-up is signed out. The Hosting emulator forwards all cookies, so that only shows up after deploy. [`examples/cloud-functions`](./examples/cloud-functions) is the full app: emulator setup, deploy steps, what doesn't work behind the rewrite (OAuth `state`, cookie cache), calling the function URL directly, and bearer tokens for a frontend on another origin. CI runs it on the Functions and Hosting emulators.
 
-With pnpm, also add `@google-cloud/functions-framework` to `dependencies`: Cloud Build refuses a pnpm function without it. Pin pnpm with `packageManager` too: Cloud Build otherwise installs the newest pnpm, whose defaults fail the build. Behind Hosting, `X-Forwarded-For` holds the client and a changing Google proxy, so Better Auth's rate limiter can't find the client IP and puts every visitor in one bucket; the example README covers `Fastly-Client-IP` as the way out and its trade-off.
+With pnpm, also add `@google-cloud/functions-framework` to `dependencies`: Cloud Build refuses a pnpm function without it. Pin pnpm with `packageManager` too: Cloud Build otherwise installs the newest pnpm, whose defaults fail the build. Behind Hosting, `X-Forwarded-For` holds the client and a changing Google proxy, so without the `ipAddress` setting above Better Auth's rate limiter can't find the client IP and puts every visitor in one bucket. Hosting sets `Fastly-Client-IP` itself; the function's own URL passes it through as sent, which the example README covers.
 
 ### Usage in Node.js script
 

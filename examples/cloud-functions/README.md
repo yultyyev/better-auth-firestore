@@ -10,7 +10,7 @@
 
 | File | What it does |
 |---|---|
-| `src/auth.ts` | Better Auth config: Firestore adapter, email/password, bearer plugin, the `__session` cookie |
+| `src/auth.ts` | Better Auth config: Firestore adapter, email/password, bearer plugin, the `__session` cookie, the client IP behind Hosting |
 | `src/index.ts` | The `api` function: Express with Better Auth at `/api/auth/*` and a session-guarded `/protected` page |
 | `public/` | Static pages served by Hosting (`/login` signs up and in) |
 | `firebase.json` | Functions source, Hosting rewrites, emulator ports |
@@ -50,7 +50,7 @@ The function reads `BETTER_AUTH_SECRET` as a [Cloud Functions secret](https://fi
 
 **Rate limiting can't see the client IP behind Hosting.** Through the rewrite, `X-Forwarded-For` holds the client and a Google proxy, whose address changes from request to request across several Google ranges. Better Auth 1.7.29 ignores a header with more than one address unless [`advanced.ipAddress.trustedProxies`](https://www.better-auth.com/docs/concepts/rate-limit#connecting-ip-address) lists the proxies, so it logs `Rate limiting could not determine a client IP`, stores an empty `ipAddress` on sessions, and counts every visitor in one bucket per path. Past three sign-ins or sign-ups in ten seconds on one instance, everyone gets `429`. The function's own URL doesn't have this problem: there `X-Forwarded-For` is just the client.
 
-Hosting also sends `Fastly-Client-IP`, which it always sets to the real client address, replacing any value the client sent. `advanced.ipAddress.ipAddressHeaders: ["fastly-client-ip", "x-forwarded-for"]` therefore gives per-visitor limits through Hosting. The catch is the function URL: it is public, and it passes `Fastly-Client-IP` through as sent, so someone calling it directly can pick any address and get around the limit.
+Hosting also sends `Fastly-Client-IP`, which it always sets to the real client address, replacing any value the client sent. So `src/auth.ts` sets `advanced.ipAddress.ipAddressHeaders: ["fastly-client-ip", "x-forwarded-for"]`, which gives per-visitor limits through Hosting and falls back to `X-Forwarded-For` on the function URL. The catch is the function URL: it is public, and it passes `Fastly-Client-IP` through as sent, so someone calling it directly can pick any address and get around the limit. Without the setting, one person sending three bad sign-ins every ten seconds would lock everyone else out.
 
 Better Auth's collections hold session tokens. The Admin SDK bypasses Firestore security rules, so keep the rules closed to client SDKs: see [Minimal Firestore Security Rules](https://github.com/yultyyev/better-auth-firestore#minimal-firestore-security-rules-serveradmin-only).
 

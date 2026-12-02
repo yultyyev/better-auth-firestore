@@ -37,6 +37,12 @@ export function createAuth() {
 					attributes: { secure: baseURL?.startsWith("https://") ?? true },
 				},
 			},
+			// Behind Hosting, X-Forwarded-For lists the client and a Google proxy
+			// whose address keeps changing, so Better Auth can't take the client IP
+			// from it and would rate-limit every visitor as one. Hosting sets
+			// Fastly-Client-IP to the real client instead. The function's own URL
+			// passes that header through as sent, so a caller there can fake it.
+			ipAddress: { ipAddressHeaders: ["fastly-client-ip", "x-forwarded-for"] },
 		},
 	});
 }
