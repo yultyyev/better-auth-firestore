@@ -27,7 +27,7 @@ jobs:
         better-auth: ["lockfile", "1.6", "1.7"]
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -88,7 +88,7 @@ jobs:
         typescript: ["5", "6", "7"]
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -125,7 +125,7 @@ jobs:
       examples: ${{ steps.list.outputs.examples }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Every folder under examples/ gets an `example` job; adding an example
       # needs no workflow change.
@@ -145,7 +145,7 @@ jobs:
         example: ${{ fromJSON(needs.list-examples.outputs.examples) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
