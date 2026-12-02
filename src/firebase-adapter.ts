@@ -341,7 +341,7 @@ function copyContainer(
 		for (let i = 0; i < length; i++) {
 			const v = value[i];
 			const stored = v === undefined ? null : storableValue(v, budget, path);
-			if (stored !== v) changed = true;
+			if (!Object.is(stored, v)) changed = true;
 			result.push(stored);
 		}
 		return changed ? result : value;
@@ -370,7 +370,7 @@ function copyContainer(
 		}
 		spend(budget, 1);
 		const stored = storableValue(v, budget, path);
-		if (stored !== v) changed = true;
+		if (!Object.is(stored, v)) changed = true;
 		result[k] = stored;
 	}
 	return changed ? result : value;

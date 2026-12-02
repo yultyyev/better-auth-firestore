@@ -295,7 +295,7 @@ describe("`undefined` inside a json value", () => {
 
 	it("finds a staged row by the json array it was written with", async () => {
 		const { adapter } = await auth.$context;
-		const tags = ["a", "b"];
+		const tags = [1, Number.NaN];
 		const found = await adapter.transaction(async (tx) => {
 			const created = await tx.create<{ id: string }>({
 				model: "user",
