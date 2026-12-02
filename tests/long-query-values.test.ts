@@ -253,6 +253,20 @@ describe("values too long for a Firestore query", () => {
 		]);
 	});
 
+	it("bounds a lone surrogate the way Firestore stores it, as U+FFFD", async () => {
+		const { adapter } = await auth.$context;
+		const p = "a".repeat(1495);
+		const stored = await adapter.create<{ id: string }>({
+			model: "user",
+			data: userData("fffd@example.com", `${p}\uFFFD`),
+		});
+		const rows = await adapter.findMany<{ id: string }>({
+			model: "user",
+			where: [{ field: "name", operator: "lt", value: `${p}\uD800zz` }],
+		});
+		expect(rows.map((r) => r.id)).toEqual([stored.id]);
+	});
+
 	it.each([
 		{ label: "1,499 bytes", value: "a".repeat(1499) },
 		{ label: "1,500 bytes", value: "a".repeat(1500) },
@@ -349,6 +363,10 @@ describe("values too long for a Firestore query", () => {
 			],
 		});
 		expect(filters).toEqual(["email in", "limit 1"]);
+		// Nor can a list with a null, which also matches a missing field.
+		expect(
+			await sent([{ field: "email", operator: "in", value: [null, LONG] }]),
+		).toEqual([]);
 		// A case-insensitive list can't be sent at all; it is read once.
 		expect(
 			await sent([

@@ -596,6 +596,29 @@ const isNullish = (value: unknown): value is null | undefined =>
  * field never satisfies a range guard. Plain JS would coerce `null` to 0
  * and let e.g. `lockedUntil <= now` pass for a row that was never locked.
  */
+/**
+ * Compares strings the way Firestore orders them: by their UTF-8 bytes,
+ * which is code point order. `<` compares UTF-16 code units, which puts an
+ * emoji before U+E000. A lone surrogate counts as U+FFFD, the character
+ * Firestore stores for it.
+ */
+function compareStrings(a: string, b: string): number {
+	const pointAt = (s: string, i: number) => {
+		const point = s.codePointAt(i) as number;
+		return point >= 0xd800 && point <= 0xdfff ? 0xfffd : point;
+	};
+	let i = 0;
+	let j = 0;
+	while (i < a.length && j < b.length) {
+		const x = pointAt(a, i);
+		const y = pointAt(b, j);
+		if (x !== y) return x - y;
+		i += x > 0xffff ? 2 : 1;
+		j += y > 0xffff ? 2 : 1;
+	}
+	return (i < a.length ? 1 : 0) - (j < b.length ? 1 : 0);
+}
+
 function compareRelational(
 	left: unknown,
 	right: unknown,
@@ -605,9 +628,7 @@ function compareRelational(
 	const a = comparable(left) as any;
 	const b = comparable(right) as any;
 	if (typeof a === "string" && typeof b === "string") {
-		// Firestore orders strings by their UTF-8 bytes. `<` compares UTF-16
-		// code units, which puts an emoji before U+E000.
-		const order = Buffer.compare(Buffer.from(a), Buffer.from(b));
+		const order = compareStrings(a, b);
 		if (op === "gt") return order > 0;
 		if (op === "gte") return order >= 0;
 		if (op === "lt") return order < 0;
@@ -788,9 +809,13 @@ function prefixRange(field: string, value: string): WhereCondition[] {
 	const points: number[] = [];
 	let size = 0;
 	for (const char of value) {
-		const length = Buffer.byteLength(char, "utf8");
+		// Firestore stores a lone surrogate as U+FFFD; so must the bounds.
+		const raw = char.codePointAt(0) as number;
+		const point = raw >= 0xd800 && raw <= 0xdfff ? 0xfffd : raw;
+		const length =
+			point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
 		if (size + length > MAX_QUERY_BYTES - 1) break;
-		points.push(char.codePointAt(0) as number);
+		points.push(point);
 		size += length;
 	}
 	const from = String.fromCodePoint(...points);
@@ -867,6 +892,8 @@ function splitLongIn(group: WhereCondition[]): WhereCondition[][] {
 			w.mode !== "insensitive" &&
 			operatorOf(w) === "in" &&
 			Array.isArray(w.value) &&
+			// A null also matches a missing field: Firestore can't read it.
+			!w.value.some(isNullish) &&
 			!fitsQuery("in", w.value),
 	);
 	const drives = (w: WhereCondition) =>
