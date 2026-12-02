@@ -818,11 +818,38 @@ function isServerEquality(w: WhereCondition): boolean {
 }
 
 /**
+ * The value whose prefix `planGroup` reads when `w` is too long for a
+ * query: an equality, a prefix, or an `in` whose values all share one
+ * prefix (`splitLongIn` groups them that way).
+ */
+function longPrefixValue(w: WhereCondition): string | undefined {
+	const op = operatorOf(w);
+	if (w.field === "id" || w.mode === "insensitive") return undefined;
+	if (op === "eq" || op === "starts_with")
+		return typeof w.value === "string" && !fitsQuery(op, w.value)
+			? w.value
+			: undefined;
+	if (op !== "in" || !Array.isArray(w.value) || w.value.length === 0)
+		return undefined;
+	const [first] = w.value;
+	return typeof first === "string" &&
+		w.value.every(
+			(v) =>
+				typeof v === "string" &&
+				!fitsQuery("eq", v) &&
+				prefixKey(v) === prefixKey(first),
+		)
+		? first
+		: undefined;
+}
+
+/**
  * Splits an AND group whose `in` list holds values too long for a query
  * into groups `readMatches` merges (OR semantics): one with the short
  * values, and one per prefix the long values share, which `planGroup` reads
- * by that prefix. Only when the list would be the group's Firestore filter:
- * with another equality, the list is checked in memory on what it reads.
+ * by that prefix. Only when the list would drive the reads: next to another
+ * equality, or a long value `planGroup` would read by its prefix, the list
+ * is checked in memory on what that condition reads.
  */
 function splitLongIn(group: WhereCondition[]): WhereCondition[][] {
 	const target = group.find(
@@ -833,15 +860,18 @@ function splitLongIn(group: WhereCondition[]): WhereCondition[][] {
 			Array.isArray(w.value) &&
 			!fitsQuery("in", w.value),
 	);
-	if (!target || group.some((w) => w !== target && isServerEquality(w)))
-		return [group];
+	const drives = (w: WhereCondition) =>
+		isServerEquality(w) || longPrefixValue(w) !== undefined;
+	if (!target || group.some((w) => w !== target && drives(w))) return [group];
 	const values = target.value as unknown[];
 	const short = values.filter((v) => fitsQuery("eq", v));
 	const long = new Map<string, unknown[]>();
 	for (const v of values) {
 		if (fitsQuery("eq", v)) continue;
 		const key = prefixKey(v as string);
-		long.set(key, [...(long.get(key) ?? []), v]);
+		const bucket = long.get(key);
+		if (bucket) bucket.push(v);
+		else long.set(key, [v]);
 	}
 	return [short, ...long.values()]
 		.filter((list) => list.length > 0)
@@ -895,30 +925,9 @@ function planGroup(group: WhereCondition[]): GroupPlan | null {
 		};
 
 	// A value too long for a query still narrows the read better than a range
-	// on another field would: an equality, a prefix, or an `in` whose values
-	// `splitLongIn` grouped by the prefix they share.
-	const longValue = (w: WhereCondition): string | undefined => {
-		const op = operatorOf(w);
-		if (w.field === "id" || w.mode === "insensitive") return undefined;
-		if (op === "eq" || op === "starts_with")
-			return typeof w.value === "string" && !fitsQuery(op, w.value)
-				? w.value
-				: undefined;
-		if (op !== "in" || !Array.isArray(w.value) || w.value.length === 0)
-			return undefined;
-		const [first] = w.value;
-		return typeof first === "string" &&
-			w.value.every(
-				(v) =>
-					typeof v === "string" &&
-					!fitsQuery("eq", v) &&
-					prefixKey(v) === prefixKey(first),
-			)
-			? first
-			: undefined;
-	};
+	// on another field would.
 	for (const w of group) {
-		const value = longValue(w);
+		const value = longPrefixValue(w);
 		if (value !== undefined)
 			return { server: prefixRange(w.field, value), memory: group };
 	}
@@ -1016,16 +1025,19 @@ async function readMatches(
 	options: { limit?: number; overlay?: ReadOverlay } = {},
 ): Promise<Match[]> {
 	const { limit, overlay } = options;
-	const groups = (
-		where && where.length > 0 ? splitOrGroups(where) : [[]]
-	).flatMap(splitLongIn);
+	const groups = where && where.length > 0 ? splitOrGroups(where) : [[]];
+	// A staged row is checked against its whole group: the read that returns
+	// its stored version may come from another part of a split `in`.
+	const reads = groups.flatMap((group) =>
+		splitLongIn(group).map((part) => ({ group, part })),
+	);
 	const matches = new Map<string, Match>();
-	for (const group of groups) {
-		const plan = planGroup(group);
+	for (const { group, part } of reads) {
+		const plan = planGroup(part);
 		if (!plan) continue;
 		// Firestore may stop early only when it decides the whole match.
 		const serverLimit =
-			groups.length === 1 && plan.memory.length === 0 && !overlay
+			reads.length === 1 && plan.memory.length === 0 && !overlay
 				? limit
 				: undefined;
 		const snaps = plan.docIds

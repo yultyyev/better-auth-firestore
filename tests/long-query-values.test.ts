@@ -178,6 +178,29 @@ describe("values too long for a Firestore query", () => {
 		expect(await nameOf(twin.id)).toBe("twin");
 	});
 
+	it("sees a long value a transaction staged, through a split `in` list", async () => {
+		const { adapter, short } = await seed();
+		const staged = `${"c".repeat(1600)}@example.com`;
+		const found = await adapter.transaction(async (tx) => {
+			await tx.update({
+				model: "user",
+				where: [{ field: "id", value: short.id }],
+				update: { email: staged },
+			});
+			return tx.findMany<{ id: string }>({
+				model: "user",
+				where: [
+					{
+						field: "email",
+						operator: "in",
+						value: ["short@example.com", staged],
+					},
+				],
+			});
+		});
+		expect(found.map((r) => r.id)).toEqual([short.id]);
+	});
+
 	it("matches a long `starts_with` prefix", async () => {
 		const { adapter, real, twin } = await seed();
 		// The adapter's `starts_with` range adds 3 bytes to its upper bound.
@@ -262,6 +285,17 @@ describe("values too long for a Firestore query", () => {
 				{ field: "email", operator: "in", value: [LONG, "short@example.com"] },
 			]),
 		).toEqual(["name =="]);
+		// A long equality drives the read; the list isn't split around it.
+		expect(
+			await sent([
+				{ field: "email", value: LONG },
+				{
+					field: "name",
+					operator: "in",
+					value: ["x".repeat(1600), "y".repeat(1600)],
+				},
+			]),
+		).toEqual(["email >=", "email <"]);
 		// A case-insensitive list can't be sent at all; it is read once.
 		expect(
 			await sent([
