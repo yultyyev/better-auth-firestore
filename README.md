@@ -283,6 +283,8 @@ The adapter maintains the same data shape as Auth.js/NextAuth for seamless migra
 >
 > **Document ids:** A row's `id` is its Firestore document id, so it follows [Firestore's rules](https://firebase.google.com/docs/firestore/quotas#collections_documents_and_fields): no `/`, not `.` or `..`, not `__.*__` (except `__id<n>__`, an imported Datastore numeric id), at most 1,500 bytes. A lookup by an id that breaks them (an invitation id a client sent, say) matches nothing, and creating a row with one fails with `is not a valid Firestore document id`. A custom `advanced.database.generateId` must return ids that follow the rules.
 >
+> **`undefined` in json fields:** A `json` field (an `additionalFields` entry, or a plugin's metadata) is stored as a Firestore map. `undefined` inside it is stored the way `JSON.stringify` would: an `undefined` property is dropped and an `undefined` array element becomes `null`. The Admin SDK would otherwise reject the write, unless the app set `ignoreUndefinedProperties`.
+>
 > **Note:** No composite index is required. Verification-token lookups are sorted in memory. See [Firebase Setup - Step 3](#3-firestore-index-optional) for details.
 
 ### Minimal Firestore Security Rules (server/admin only)

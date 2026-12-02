@@ -257,13 +257,141 @@ function normalizeSessionWriteData(
 	return normalized;
 }
 
+/** How deep the Admin SDK lets maps and arrays nest (its `MAX_DEPTH`). */
+const MAX_NESTING = 20;
+
+/**
+ * A document holds at most 1 MiB, and every array element or map entry
+ * takes at least a byte of it.
+ */
+const MAX_DOCUMENT_BYTES = 1_048_576;
+
+/** What is left of one write's `MAX_DOCUMENT_BYTES` while it is copied. */
+interface CopyBudget {
+	left: number;
+	/**
+	 * Arrays and maps already copied in this write, with what each copy took
+	 * from `left`: a value referenced again is not walked again, and each
+	 * reference still pays for the entries it stores.
+	 */
+	copied: Map<object, { copy: unknown; cost: number }>;
+}
+
+/**
+ * Takes `count` elements or entries from `budget`. A write that needs more
+ * can't fit in a document; refusing it here keeps a sparse array's holes
+ * or a shared subtree's copies from filling the heap first. (The SDK would
+ * reject the holes, or drop them under `ignoreUndefinedProperties` and
+ * store the rest shifted.)
+ */
+function spend(budget: CopyBudget, count: number): void {
+	budget.left -= count;
+	if (budget.left < 0)
+		throw new Error(
+			`[better-auth-firestore] a value with more than ${MAX_DOCUMENT_BYTES} elements can't fit in a Firestore document (at most ${MAX_DOCUMENT_BYTES} bytes)`,
+		);
+}
+
+/**
+ * A value as Firestore can store it. The Admin SDK rejects `undefined`
+ * anywhere in a document unless the app set `ignoreUndefinedProperties`, and
+ * a json field reaches the adapter as an object (`supportsJSON`), often with
+ * an optional property left `undefined`. Inside plain objects and arrays,
+ * this stores what `JSON.stringify` keeps, which is what Better Auth itself
+ * stores for an adapter without JSON support: `undefined` properties
+ * dropped, `undefined` array elements as null. Other values (Dates,
+ * Timestamps, Firestore sentinels) are kept as they are.
+ */
+function storableValue(
+	value: unknown,
+	budget: CopyBudget,
+	ancestors: object[] = [],
+): unknown {
+	if (!value || typeof value !== "object") return value;
+	// Too deep, or a cycle: left as it is, for the SDK to reject.
+	if (ancestors.length > MAX_NESTING || ancestors.includes(value)) return value;
+	const copied = budget.copied.get(value);
+	if (copied) {
+		spend(budget, copied.cost);
+		return copied.copy;
+	}
+	const left = budget.left;
+	const copy = copyContainer(value, budget, [...ancestors, value]);
+	if (copy !== value)
+		budget.copied.set(value, { copy, cost: left - budget.left });
+	return copy;
+}
+
+/**
+ * `storableValue` of an array or a map: a copy when something in it had to
+ * change, the value itself otherwise (so a transaction still finds a staged
+ * row by the array it wrote). Any other object as it is.
+ */
+function copyContainer(
+	value: object,
+	budget: CopyBudget,
+	path: object[],
+): unknown {
+	if (Array.isArray(value)) {
+		const { length } = value;
+		spend(budget, length);
+		// Every index, holes included, as `JSON.stringify` reads them.
+		const result: unknown[] = [];
+		let changed = false;
+		for (let i = 0; i < length; i++) {
+			const v = value[i];
+			const stored = v === undefined ? null : storableValue(v, budget, path);
+			if (!Object.is(stored, v)) changed = true;
+			result.push(stored);
+		}
+		return changed ? result : value;
+	}
+	// The plain objects Firestore stores as maps (its own `isPlainObject`),
+	// including ones made in another realm.
+	if (Object.prototype.toString.call(value) !== "[object Object]") return value;
+	const proto = Object.getPrototypeOf(value);
+	if (
+		proto !== Object.prototype &&
+		proto !== null &&
+		value.constructor?.name !== "Object"
+	)
+		return value;
+	const result: Record<string, unknown> = {};
+	let changed = false;
+	for (const k in value) {
+		if (!Object.prototype.hasOwnProperty.call(value, k)) continue;
+		const v = (value as Record<string, unknown>)[k];
+		// The SDK copies keys by assignment, which turns an own `__proto__`
+		// key into a prototype: Firestore never stores it, and neither does
+		// this copy.
+		if (v === undefined || k === "__proto__") {
+			changed = true;
+			continue;
+		}
+		spend(budget, 1);
+		const stored = storableValue(v, budget, path);
+		if (!Object.is(stored, v)) changed = true;
+		result[k] = stored;
+	}
+	return changed ? result : value;
+}
+
+/**
+ * Write data as the adapter stores it. A top-level `undefined` stays: it
+ * means "not set", and `buildFirestoreWriteData` skips it.
+ */
 function normalizeWriteData(
 	model: string,
 	data: Record<string, any>,
 ): Record<string, any> {
 	const normalizedModel = model.toLowerCase().replace(/s$/, "");
-	if (normalizedModel !== "session") return data;
-	return normalizeSessionWriteData(data);
+	const normalized =
+		normalizedModel === "session" ? normalizeSessionWriteData(data) : data;
+	const budget: CopyBudget = { left: MAX_DOCUMENT_BYTES, copied: new Map() };
+	const result: Record<string, any> = {};
+	for (const [k, v] of Object.entries(normalized))
+		result[k] = storableValue(v, budget);
+	return result;
 }
 
 /**
