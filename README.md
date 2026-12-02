@@ -164,6 +164,8 @@ Fix the FIREBASE_PRIVATE_KEY error in my Better Auth Firestore setup.
 > **No composite index is required.** As of v1.1, the adapter sorts filtered queries — including verification-token lookups — in memory, so Firestore's automatic single-field indexes are sufficient. As of v1.3 that includes `rateLimit.storage: "database"`: the adapter implements Better Auth's `incrementOne` natively and evaluates the limiter's range guards in memory inside a Firestore transaction, so only an equality filter on `key` ever reaches Firestore.
 >
 > An unfiltered `findMany` sorted by a field that some documents lack (for example the admin plugin's `listUsers` sorted by `image`) returns every document, missing values first when ascending: Firestore's `orderBy` would drop those documents, so the adapter checks with two `count()` aggregations and sorts such queries in memory.
+>
+> **Long values:** Firestore [indexes only the first 1,500 bytes](https://firebase.google.com/docs/firestore/quotas#indexes) of a string, and a query value of 1,500 bytes or more fails on the emulator (`value for … is too large to be used in a query`). The adapter never sends one. A lookup by a longer value (a long email or token a client sent) reads the documents that share the start of the value (up to 1,498 bytes) and compares the whole value in memory.
 
 If you're upgrading from an earlier version that required composite indexes — on the verification collection (`identifier` ASC, `createdAt` DESC, before v1.1) or on `rateLimit` (`key`/`lastRequest` and `key`/`count`/`lastRequest`, before v1.3) — you can safely leave them in place or delete them; the adapter no longer depends on either.
 
