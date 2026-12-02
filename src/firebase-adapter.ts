@@ -1035,10 +1035,14 @@ async function readMatches(
 	for (const { group, part } of reads) {
 		const plan = planGroup(part);
 		if (!plan) continue;
-		// Firestore may stop early only when it decides the whole match.
+		// Firestore may stop early only when it decides the whole match. The
+		// parts of one split group match disjoint documents.
 		const serverLimit =
-			reads.length === 1 && plan.memory.length === 0 && !overlay
-				? limit
+			limit !== undefined &&
+			groups.length === 1 &&
+			plan.memory.length === 0 &&
+			!overlay
+				? limit - matches.size
 				: undefined;
 		const snaps = plan.docIds
 			? await reader.byRef(plan.docIds.map((id) => col.doc(id)))

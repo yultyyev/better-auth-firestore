@@ -27,7 +27,7 @@ const TWIN = `${"a".repeat(1600)}@example.org`;
 
 /**
  * Wraps a Firestore instance so every `where()` the adapter sends is
- * recorded as `field op`.
+ * recorded as `field op`, and every `limit()` as `limit n`.
  */
 function recordingFirestore(db: Firestore, filters: string[]): Firestore {
 	const wrapQuery = (q: any): any =>
@@ -37,6 +37,7 @@ function recordingFirestore(db: Firestore, filters: string[]): Firestore {
 				if (typeof value !== "function") return value;
 				return (...args: any[]) => {
 					if (prop === "where") filters.push(`${String(args[0])} ${args[1]}`);
+					if (prop === "limit") filters.push(`limit ${args[0]}`);
 					const out = value.apply(target, args);
 					return out && typeof out === "object" && "where" in out
 						? wrapQuery(out)
@@ -244,7 +245,7 @@ describe("values too long for a Firestore query", () => {
 		const sent = async (where: object[]) => {
 			filters.length = 0;
 			await recorder.findMany({ model: "user", where });
-			return [...filters];
+			return filters.filter((f) => !f.startsWith("limit "));
 		};
 
 		expect(bytes("a".repeat(1499))).toBe(1499);
@@ -296,6 +297,19 @@ describe("values too long for a Firestore query", () => {
 				},
 			]),
 		).toEqual(["email >=", "email <"]);
+		// A one-row lookup stops at the first part of a split list that finds one.
+		filters.length = 0;
+		await recorder.findOne({
+			model: "user",
+			where: [
+				{
+					field: "email",
+					operator: "in",
+					value: ["short@example.com", LONG],
+				},
+			],
+		});
+		expect(filters).toEqual(["email in", "limit 1"]);
 		// A case-insensitive list can't be sent at all; it is read once.
 		expect(
 			await sent([
