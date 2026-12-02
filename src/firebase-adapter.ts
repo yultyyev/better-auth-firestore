@@ -582,22 +582,18 @@ function matchesWhere(
 /**
  * Normalizes a value for in-memory comparison: Dates compare by instant
  * (Firestore hands Timestamps back as fresh Date objects, so `===` would
- * never match), a string's lone surrogates read as the U+FFFD Firestore
- * stores for them, everything else as-is.
+ * never match), everything else as-is.
  */
 function comparable(value: unknown): unknown {
-	if (value instanceof Date) return value.getTime();
-	return typeof value === "string"
-		? value.replace(/\p{Cs}/gu, "\uFFFD")
-		: value;
+	return value instanceof Date ? value.getTime() : value;
 }
 
 const isNullish = (value: unknown): value is null | undefined =>
 	value === null || value === undefined;
 
 /**
- * Compares well-formed strings the way Firestore orders them: by their
- * UTF-8 bytes, which is code point order. `<` compares UTF-16 code units,
+ * Compares strings the way Firestore orders them: by their UTF-8 bytes,
+ * which is code point order. `<` compares UTF-16 code units,
  * which puts an emoji before U+E000.
  */
 function compareStrings(a: string, b: string): number {
@@ -670,8 +666,14 @@ function matchesCondition(
 			? appData[cond.field]
 			: appData[canonicalizeFieldName(cond.field)];
 	const insensitive = cond.mode === "insensitive" && cond.field !== "id";
+	// Firestore stores a lone surrogate as U+FFFD. A document id has none
+	// (`isDocumentId`), so an id is compared as it is.
+	const stored = (value: unknown) =>
+		cond.field !== "id" && typeof value === "string"
+			? value.replace(/\p{Cs}/gu, "\uFFFD")
+			: value;
 	const norm = (value: unknown) => {
-		const c = comparable(value);
+		const c = comparable(stored(value));
 		return insensitive && typeof c === "string" ? c.toLowerCase() : c;
 	};
 	const equals = (target: unknown) =>
@@ -696,7 +698,7 @@ function matchesCondition(
 		case "gte":
 		case "lt":
 		case "lte":
-			return compareRelational(val, cond.value, op);
+			return compareRelational(stored(val), stored(cond.value), op);
 		case "contains":
 			if (Array.isArray(val))
 				return val.some((item) => norm(item) === norm(cond.value));

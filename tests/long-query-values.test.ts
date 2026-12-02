@@ -277,6 +277,27 @@ describe("values too long for a Firestore query", () => {
 		).resolves.toMatchObject({ id: row.id });
 	});
 
+	it("compares document ids as they are, even with a lone surrogate", async () => {
+		const { adapter } = await auth.$context;
+		const found = await adapter.transaction(async (tx) => {
+			await tx.create({
+				model: "user",
+				data: { id: "a\uFFFDb", ...userData("staged@example.com") },
+				forceAllowId: true,
+			});
+			const byId = (id: string) =>
+				tx.findOne<{ id: string }>({
+					model: "user",
+					where: [{ field: "id", value: id }],
+				});
+			return { valid: await byId("a\uFFFDb"), lone: await byId("a\uD800b") };
+		});
+		expect(found).toEqual({
+			valid: expect.objectContaining({ id: "a\uFFFDb" }),
+			lone: null,
+		});
+	});
+
 	it.each([
 		{ label: "1,499 bytes", value: "a".repeat(1499) },
 		{ label: "1,500 bytes", value: "a".repeat(1500) },
