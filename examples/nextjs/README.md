@@ -1,4 +1,4 @@
-# Better Auth Firestore - Minimal Example
+# Better Auth Firestore - Next.js Example
 
 This is a minimal example setup demonstrating how to use [`better-auth-firestore`](https://github.com/yultyyev/better-auth-firestore) with [better-auth](https://www.better-auth.com/) in a Next.js application.
 
