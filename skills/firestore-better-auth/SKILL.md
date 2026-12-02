@@ -102,6 +102,8 @@ No composite index is required. The adapter never combines a `where` filter with
 
 An unfiltered `findMany` sorted by a field that some documents lack (for example the admin plugin's `listUsers` sorted by `image`) returns every document, missing values first when ascending: Firestore's `orderBy` would drop those documents, so the adapter checks with two `count()` aggregations and sorts such queries in memory.
 
+Firestore indexes only the first 1,500 bytes of a string, and a query value of 1,500 bytes or more fails on the emulator. The adapter never sends one: a lookup by a longer value (a long email or token a client sent) reads the documents that share the start of the value (up to 1,498 bytes) and compares the whole value in memory.
+
 **If sign-in fails with `9 FAILED_PRECONDITION: The query requires an index`** (Better Auth may surface this as `Failed to parse state`), you are on an older version. **Upgrade to v1.1 or later** — do not create the index. Any composite index created for a previous version can be removed afterward.
 
 **Optional tooling** (only for advanced setups that query the verification collection directly, outside the adapter): `generateIndexSetupUrl(projectId, databaseId?, collectionName?)` and `getIndexConfig(collectionName?)`, plus the bundled `firestore.indexes.json`. These default to the `verificationTokens` collection (use `verification_tokens` for the snake_case strategy).
@@ -227,6 +229,7 @@ No credentials or service account needed when using the emulator.
 - **Existing users can't sign in after moving to Better Auth 1.7.0–1.7.2** — The `account.issuer` backfill was not run (the server log shows a `[better-auth-firestore]` warning with the command). Upgrade Better Auth to 1.7.3+, or run `npx better-auth-firestore backfill-account-issuers --apply` (see above).
 - **Only the social users can't sign in, and the backfill reports nothing to do** — You ran the backfill on adapter v1.3.0, which stamped `local:oauth:google` instead of `https://accounts.google.com` (same for `apple`/`facebook`/`line`). The field is present but wrong, so the startup warning stays silent. Upgrade the adapter and re-run `backfill-account-issuers --apply`; it repairs those documents.
 - **`is not a valid Firestore document id` on create** — A custom `advanced.database.generateId` (or an explicit `id`) returned an id Firestore cannot store: one with `/`, `.` or `..`, `__.*__` (imported Datastore numeric ids `__id<n>__` are fine), or more than 1,500 bytes. Return ids that follow [Firestore's rules](https://firebase.google.com/docs/firestore/quotas#collections_documents_and_fields). A lookup by such an id matches nothing.
+- **`value for <field> is too large to be used in a query`** — A lookup by a string of 1,500 bytes or more (a long email or token a client sent) reached Firestore. Upgrade `better-auth-firestore`; current versions compare such values in memory.
 - **FIREBASE_PRIVATE_KEY with literal `\n`** — Always call `.replace(/\\n/g, "\n")` on the key before passing to `cert()`.
 - **Using at edge runtime** — Firebase Admin SDK does not run on Vercel Edge or Cloudflare Workers. Use Node.js runtimes only.
 - **`npm error 404` on `@yultyyev/better-auth-firestore`** — The scoped package was unpublished from npm (2026-08). Switch the dependency and import path to `better-auth-firestore`; the API is identical.
