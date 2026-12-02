@@ -11,7 +11,7 @@ No package was held back inside its major. Versions below are as of 2026-12-01.
 - `typescript` (dev) 5.9.3 → 7.0.2 — CI already typechecks and builds under 5, 6 and 7
 - `vitest` 4.1.12 → 5.1.2
 
-## Example (`examples/minimal/package.json`)
+## Example (`examples/nextjs/package.json`)
 
 - `@types/node` 20.19.43 → 26.6.11
 - `eslint` 9.39.5 → 10.16.0
