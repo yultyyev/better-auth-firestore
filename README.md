@@ -1,7 +1,7 @@
 # better-auth-firestore
 
 [![npm version](https://img.shields.io/npm/v/better-auth-firestore.svg)](https://www.npmjs.com/package/better-auth-firestore)
-[![npm weekly downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.npmjs.org%2Fdownloads%2Fpoint%2Flast-week%2Fbetter-auth-firestore&query=%24.downloads&label=downloads&suffix=%2Fweek&labelColor=CB3837&color=CB3837&logo=npm&logoColor=white)](https://www.npmjs.com/package/better-auth-firestore)
+[![npm weekly downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.npmjs.org%2Fdownloads%2Fpoint%2Flast-week%2Fbetter-auth-firestore&query=%24.downloads&label=npm&labelColor=CB3837&color=CB3837&logo=npm&logoColor=white)](https://www.npmjs.com/package/better-auth-firestore)
 [![CI](https://github.com/yultyyev/better-auth-firestore/actions/workflows/release.yml/badge.svg)](https://github.com/yultyyev/better-auth-firestore/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![skills.sh](https://skills.sh/b/yultyyev/better-auth-firestore)](https://skills.sh/yultyyev/better-auth-firestore)
