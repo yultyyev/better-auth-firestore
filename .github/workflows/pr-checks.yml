@@ -115,3 +115,58 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+  list-examples:
+    name: List examples
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      examples: ${{ steps.list.outputs.examples }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      # Every folder under examples/ gets an `example` job; adding an example
+      # needs no workflow change.
+      - name: List example folders
+        id: list
+        run: echo "examples=$(find examples -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
+
+  example:
+    name: Example (${{ matrix.example }})
+    needs: list-examples
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        example: ${{ fromJSON(needs.list-examples.outputs.examples) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10.0.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      # Installs this PR's packed build into the example, runs it against the
+      # Firestore emulator and signs a user up, in and out over HTTP.
+      - name: Test examples/${{ matrix.example }}
+        env:
+          EXAMPLE: ${{ matrix.example }}
+        run: pnpm test:example "$EXAMPLE"

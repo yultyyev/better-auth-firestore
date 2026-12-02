@@ -1,6 +1,6 @@
-import { firestoreAdapter } from "better-auth-firestore";
+import { firestoreAdapter, initFirestore } from "better-auth-firestore";
 import { betterAuth } from "better-auth";
-import admin from "firebase-admin";
+import { cert } from "firebase-admin/app";
 
 const firebaseAdminCredentials = {
   projectId: process.env.FIREBASE_PROJECT_ID,
@@ -9,13 +9,14 @@ const firebaseAdminCredentials = {
 };
 // Or use the service account path
 // const firebaseAdminCredentials = process.env.FIREBASE_SERVICE_ACCOUNT_PATH;
-  
-admin.initializeApp({
-  credential: admin.credential.cert(firebaseAdminCredentials),
-  projectId: process.env.FIREBASE_PROJECT_ID,
-});
 
-const db = admin.firestore();
+// Next.js evaluates this module once per bundle (the auth route and proxy.ts),
+// so initialize the Firebase app once and reuse it after that.
+const db = initFirestore({
+  credential: cert(firebaseAdminCredentials),
+  projectId: process.env.FIREBASE_PROJECT_ID,
+  name: "better-auth",
+});
 
 export const auth = betterAuth({
   database: firestoreAdapter(db),
