@@ -9,6 +9,7 @@
       {
         "preset": "angular",
         "releaseRules": [
+          { "breaking": true, "release": "major" },
           { "type": "chore", "scope": "security", "release": "patch" }
         ]
       }
