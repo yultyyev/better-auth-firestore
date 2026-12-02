@@ -212,7 +212,7 @@ describe("`undefined` inside a json value", () => {
 		).rejects.toThrow(/is not a valid Firestore document/);
 	});
 
-	it("leaves an array longer than a document to the SDK", async () => {
+	it("refuses an array longer than a document can hold", async () => {
 		const { adapter } = await auth.$context;
 		const huge: unknown[] = [1];
 		huge.length = 2_000_000;
@@ -221,7 +221,20 @@ describe("`undefined` inside a json value", () => {
 				model: "user",
 				data: { ...userData("huge@example.com"), prefs: { huge } },
 			}),
-		).rejects.toThrow(/Cannot use "undefined" as a Firestore value/);
+		).rejects.toThrow(/can't fit in a Firestore document/);
+	});
+
+	it("leaves values that aren't maps to the SDK", async () => {
+		const { adapter } = await auth.$context;
+		const args = (function (..._: unknown[]) {
+			return arguments;
+		})(1, undefined);
+		await expect(
+			adapter.create({
+				model: "user",
+				data: { ...userData("args@example.com"), prefs: { args } },
+			}),
+		).rejects.toThrow(/is not a valid Firestore document/);
 	});
 
 	it("lets a server-side updateUser call store such a value", async () => {

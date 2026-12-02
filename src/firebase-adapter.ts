@@ -275,12 +275,17 @@ const MAX_DOCUMENT_BYTES = 1_048_576;
  */
 function storableValue(value: unknown, ancestors: object[] = []): unknown {
 	if (!value || typeof value !== "object") return value;
-	// Too deep, a cycle, or an array no document can hold: left as it is,
-	// for the SDK to reject.
+	// Too deep, or a cycle: left as it is, for the SDK to reject.
 	if (ancestors.length > MAX_NESTING || ancestors.includes(value)) return value;
 	const path = [...ancestors, value];
 	if (Array.isArray(value)) {
-		if (value.length > MAX_DOCUMENT_BYTES) return value;
+		// Every element takes at least a byte. The SDK would reject the holes,
+		// or drop them under `ignoreUndefinedProperties` and store the rest
+		// shifted, so this refuses the array before filling them.
+		if (value.length > MAX_DOCUMENT_BYTES)
+			throw new Error(
+				`[better-auth-firestore] an array of ${value.length} elements can't fit in a Firestore document (at most ${MAX_DOCUMENT_BYTES} bytes)`,
+			);
 		// Every index, holes included, as `JSON.stringify` reads them.
 		const result: unknown[] = [];
 		for (let i = 0; i < value.length; i++) {
@@ -291,6 +296,7 @@ function storableValue(value: unknown, ancestors: object[] = []): unknown {
 	}
 	// The plain objects Firestore stores as maps (its own `isPlainObject`),
 	// including ones made in another realm.
+	if (Object.prototype.toString.call(value) !== "[object Object]") return value;
 	const proto = Object.getPrototypeOf(value);
 	if (
 		proto !== Object.prototype &&
