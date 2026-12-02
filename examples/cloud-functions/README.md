@@ -44,11 +44,13 @@ pnpm run deploy
 
 The function runs as the project's default compute service account, which Google Cloud makes a project Editor. If your organization turns that automatic grant off, give the account `roles/datastore.user` so it can read and write Firestore.
 
-`@google-cloud/functions-framework` is a dependency even though the code never imports it: Cloud Build refuses a pnpm project without it.
+`@google-cloud/functions-framework` is a dependency even though the code never imports it: Cloud Build refuses a pnpm project without it. `packageManager` pins pnpm 10 for the same reason. Without it Cloud Build installs the newest pnpm, and pnpm 11 ignores the `pnpm.overrides` in `package.json` and rejects lockfile entries published less than a day ago, so the build fails.
 
 The function reads `BETTER_AUTH_SECRET` as a [Cloud Functions secret](https://firebase.google.com/docs/functions/config-env#secret-manager). Secrets only exist at runtime, which is why `src/index.ts` builds the Better Auth instance in `onInit` instead of at the top level: the Firebase CLI loads the module without them to find the functions it deploys.
 
-**Rate limiting needs the client IP.** On Cloud Functions, `X-Forwarded-For` is a list of the client and the proxies in front of the function ([Cloud Functions headers](https://cloud.google.com/functions/docs/reference/headers)), and Better Auth 1.7.29 ignores a list unless `advanced.ipAddress.trustedProxies` names those proxies. Without it, Better Auth logs `Rate limiting could not determine a client IP` and counts every visitor in one bucket per path: past three sign-ins or sign-ups in ten seconds on one instance, everyone gets `429`. After the first deploy, check the function logs for that warning and set [`advanced.ipAddress`](https://www.better-auth.com/docs/concepts/rate-limit#connecting-ip-address) to match the headers your deployment receives. The example leaves it unset because the right value depends on the deployment.
+**Rate limiting can't see the client IP behind Hosting.** Through the rewrite, `X-Forwarded-For` holds the client and a Google proxy, whose address changes from request to request across several Google ranges. Better Auth 1.7.29 ignores a header with more than one address unless [`advanced.ipAddress.trustedProxies`](https://www.better-auth.com/docs/concepts/rate-limit#connecting-ip-address) lists the proxies, so it logs `Rate limiting could not determine a client IP`, stores an empty `ipAddress` on sessions, and counts every visitor in one bucket per path. Past three sign-ins or sign-ups in ten seconds on one instance, everyone gets `429`. The function's own URL doesn't have this problem: there `X-Forwarded-For` is just the client.
+
+Hosting also sends `Fastly-Client-IP`, which it always sets to the real client address, replacing any value the client sent. `advanced.ipAddress.ipAddressHeaders: ["fastly-client-ip", "x-forwarded-for"]` therefore gives per-visitor limits through Hosting. The catch is the function URL: it is public, and it passes `Fastly-Client-IP` through as sent, so someone calling it directly can pick any address and get around the limit.
 
 Better Auth's collections hold session tokens. The Admin SDK bypasses Firestore security rules, so keep the rules closed to client SDKs: see [Minimal Firestore Security Rules](https://github.com/yultyyev/better-auth-firestore#minimal-firestore-security-rules-serveradmin-only).
 
@@ -79,7 +81,7 @@ Only that one cookie reaches the function, so Better Auth features that set a se
 - **`session.cookieCache`** never sees its `session_data` cookie, so every session read goes to Firestore. Leave it off.
 - **`rememberMe: false`** relies on a `dont_remember` cookie the function never receives.
 
-**The Hosting emulator doesn't strip cookies.** firebase-tools 15.37 forwards every cookie to the function, so the default cookie name works on the emulators and fails after deploy. The repository's integration test sends back only `__session`, the way production Hosting does, so a wrong name fails in CI.
+**The Hosting emulator doesn't strip cookies.** On a deployed copy, a request carrying `a=1; better-auth.session_token=x; __session=2` reached the function as `__session=2` through Hosting, and with all three cookies through the function URL. firebase-tools 15.37's Hosting emulator forwards all three, so the default cookie name works on the emulators and fails after deploy. The repository's integration test sends back only `__session`, the way production Hosting does, so a wrong name fails in CI.
 
 ### Calling the function URL directly
 

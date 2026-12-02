@@ -487,7 +487,7 @@ export const api = onRequest({ secrets: [betterAuthSecret] }, app);
 
 Firebase Hosting strips every cookie except `__session` from requests it rewrites to a function ([docs](https://firebase.google.com/docs/hosting/manage-cache#using_cookies)), so with Better Auth's default cookie name every request after sign-up is signed out. The Hosting emulator forwards all cookies, so that only shows up after deploy. [`examples/cloud-functions`](./examples/cloud-functions) is the full app: emulator setup, deploy steps, what doesn't work behind the rewrite (OAuth `state`, cookie cache), calling the function URL directly, and bearer tokens for a frontend on another origin. CI runs it on the Functions and Hosting emulators.
 
-With pnpm, also add `@google-cloud/functions-framework` to `dependencies`: Cloud Build refuses a pnpm function without it. Behind Google's front end, `X-Forwarded-For` can hold more than one address, which Better Auth's rate limiter ignores unless `advanced.ipAddress.trustedProxies` is set; the example README explains what to check after deploy.
+With pnpm, also add `@google-cloud/functions-framework` to `dependencies`: Cloud Build refuses a pnpm function without it. Pin pnpm with `packageManager` too: Cloud Build otherwise installs the newest pnpm, whose defaults fail the build. Behind Hosting, `X-Forwarded-For` holds the client and a changing Google proxy, so Better Auth's rate limiter can't find the client IP and puts every visitor in one bucket; the example README covers `Fastly-Client-IP` as the way out and its trade-off.
 
 ### Usage in Node.js script
 
