@@ -214,6 +214,45 @@ describe("values too long for a Firestore query", () => {
 		}
 	});
 
+	it("reads a long range bound by its prefix, in Firestore's string order", async () => {
+		const { adapter } = await auth.$context;
+		const create = (name: string) =>
+			adapter.create<{ id: string }>({
+				model: "user",
+				data: userData(`${name.codePointAt(0)}@example.com`, name),
+			});
+		// UTF-8 orders 😀 after U+E000; JavaScript's `<` (UTF-16) before it.
+		const emoji = await create("😀");
+		const privateUse = await create("");
+		const bound = "".repeat(500);
+		expect(bytes(bound)).toBe(1500);
+		const names = async (operator: "gt" | "lt") =>
+			(
+				await adapter.findMany<{ id: string }>({
+					model: "user",
+					where: [{ field: "name", operator, value: bound }],
+				})
+			).map((r) => r.id);
+		expect(await names("gt")).toEqual([emoji.id]);
+		expect(await names("lt")).toEqual([privateUse.id]);
+
+		const filters: string[] = [];
+		const recorder = firestoreAdapter({
+			firestore: recordingFirestore(db, filters),
+			collections: COLLECTIONS,
+		})({} as any) as any;
+		for (const operator of ["gte", "lte"]) {
+			await recorder.findMany({
+				model: "user",
+				where: [{ field: "name", operator, value: bound }],
+			});
+		}
+		expect(filters.filter((f) => !f.startsWith("limit "))).toEqual([
+			"name >=",
+			"name <",
+		]);
+	});
+
 	it.each([
 		{ label: "1,499 bytes", value: "a".repeat(1499) },
 		{ label: "1,500 bytes", value: "a".repeat(1500) },

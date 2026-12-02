@@ -604,6 +604,15 @@ function compareRelational(
 	if (isNullish(left) || isNullish(right)) return false;
 	const a = comparable(left) as any;
 	const b = comparable(right) as any;
+	if (typeof a === "string" && typeof b === "string") {
+		// Firestore orders strings by their UTF-8 bytes. `<` compares UTF-16
+		// code units, which puts an emoji before U+E000.
+		const order = Buffer.compare(Buffer.from(a), Buffer.from(b));
+		if (op === "gt") return order > 0;
+		if (op === "gte") return order >= 0;
+		if (op === "lt") return order < 0;
+		return order <= 0;
+	}
 	switch (op) {
 		case "gt":
 			return a > b;
@@ -905,9 +914,7 @@ function planGroup(group: WhereCondition[]): GroupPlan | null {
 	}
 
 	const serverSafe = (w: WhereCondition) =>
-		w.field !== "id" &&
-		w.mode !== "insensitive" &&
-		fitsQuery(operatorOf(w), w.value);
+		w.field !== "id" && w.mode !== "insensitive";
 	const equality: WhereCondition[] = [];
 	for (const w of group) {
 		const op = operatorOf(w);
@@ -932,18 +939,31 @@ function planGroup(group: WhereCondition[]): GroupPlan | null {
 			return { server: prefixRange(w.field, value), memory: group };
 	}
 
-	const ranges = group.filter((w) => {
+	// A range bound too long for a query is read by its prefix (`>=` it for a
+	// lower bound, `<` its successor for an upper one) and checked in memory.
+	const ranges = group.flatMap((w) => {
 		const op = operatorOf(w);
-		return (
-			serverSafe(w) &&
-			isRangeOperator(op) &&
-			!isNullish(w.value) &&
-			(op !== "starts_with" || typeof w.value === "string")
-		);
+		if (
+			!serverSafe(w) ||
+			!isRangeOperator(op) ||
+			isNullish(w.value) ||
+			(op === "starts_with" && typeof w.value !== "string")
+		)
+			return [];
+		if (fitsQuery(op, w.value)) return [{ cond: w, server: w }];
+		if (op === "starts_with") return [];
+		const [lower, upper] = prefixRange(w.field, w.value as string);
+		const server = op === "gt" || op === "gte" ? lower : upper;
+		return server ? [{ cond: w, server }] : [];
 	});
-	const field = ranges[0]?.field;
-	const server = ranges.filter((w) => w.field === field);
-	return { server, memory: group.filter((w) => !server.includes(w)) };
+	const field = ranges[0]?.cond.field;
+	const chosen = ranges.filter((r) => r.cond.field === field);
+	return {
+		server: chosen.map((r) => r.server),
+		memory: group.filter(
+			(w) => !chosen.some((r) => r.cond === w && r.server === w),
+		),
+	};
 }
 
 /** How `readMatches` reads: plainly, or inside a Firestore transaction. */
