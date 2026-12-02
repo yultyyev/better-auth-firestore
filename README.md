@@ -11,7 +11,7 @@
 - **Coming from Auth.js / NextAuth:** a drop-in replacement for the Auth.js Firebase adapter, with the same collection names and field shapes, so existing Firestore data needs no migration.
 - **Install:** `pnpm add better-auth-firestore firebase-admin better-auth`
 - **Docs:** [Quickstart](#quick-start) • [Options](#options) • [Better Auth 1.7 upgrade](#upgrading-to-better-auth-17) • [Migration](#migration-from-authjsnextauth) • [Emulator](#using-the-firestore-emulator)
-- **Example:** See [`/examples/minimal`](./examples/minimal) for a complete Next.js App Router example
+- **Example:** See [`/examples/nextjs`](./examples/nextjs) for a complete Next.js App Router example
 - **AI skill:** [`firestore-better-auth` on skills.sh](https://skills.sh/yultyyev/better-auth-firestore/firestore-better-auth) for Cursor, Claude Code, Codex & 70+ agents — `npx skills add yultyyev/better-auth-firestore` • [llms.txt](./llms.txt)
 
 > *"Use Firestore as the database for my Better Auth app."*
@@ -161,6 +161,8 @@ Fix the FIREBASE_PRIVATE_KEY error in my Better Auth Firestore setup.
 ### 3. Firestore Index (Optional)
 
 > **No composite index is required.** As of v1.1, the adapter sorts filtered queries — including verification-token lookups — in memory, so Firestore's automatic single-field indexes are sufficient. As of v1.3 that includes `rateLimit.storage: "database"`: the adapter implements Better Auth's `incrementOne` natively and evaluates the limiter's range guards in memory inside a Firestore transaction, so only an equality filter on `key` ever reaches Firestore.
+>
+> An unfiltered `findMany` sorted by a field that some documents lack (for example the admin plugin's `listUsers` sorted by `image`) returns every document, missing values first when ascending: Firestore's `orderBy` would drop those documents, so the adapter checks with two `count()` aggregations and sorts such queries in memory.
 
 If you're upgrading from an earlier version that required composite indexes — on the verification collection (`identifier` ASC, `createdAt` DESC, before v1.1) or on `rateLimit` (`key`/`lastRequest` and `key`/`count`/`lastRequest`, before v1.3) — you can safely leave them in place or delete them; the adapter no longer depends on either.
 
@@ -231,7 +233,7 @@ firestoreAdapter({
 
 | Better Auth | Status | Notes |
 |---|---|---|
-| `^1.7.0` | ✅ Recommended | Requires adapter v1.3+ (native `incrementOne`). Use 1.7.3 or later; deployments on 1.7.0–1.7.2 must run the [account issuer backfill](#upgrading-to-better-auth-17) first. |
+| `^1.7.0` | ✅ Recommended | Requires adapter v1.3+ (native `incrementOne`). Use 1.7.3 or later; deployments on 1.7.0–1.7.2 must run the [account issuer backfill](#upgrading-to-better-auth-17) first. CI tests the pinned 1.7 release and the newest one on npm. |
 | `^1.6.0` | ✅ Supported | Tested in CI alongside 1.7; the same adapter release works with both. |
 | `< 1.6` | ⚠️ Not covered by CI | Pin an older adapter release (≤ v1.2) if you need one. |
 

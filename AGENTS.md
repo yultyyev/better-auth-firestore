@@ -33,7 +33,7 @@ src/
 tests/
   *.test.ts              # Vitest integration tests (run against Firestore Emulator)
 examples/
-  minimal/               # Minimal Next.js App Router example
+  nextjs/                # Next.js App Router example
 scripts/                 # Build/release scripts
 ```
 
@@ -71,7 +71,7 @@ firestoreAdapter({
 
 ## Firestore Index (Optional)
 
-No composite index is required. Every method, plain and transactional, reads through `readMatches` in `src/firebase-adapter.ts`: per OR group, Firestore gets only the equality filters (or, when there are none, the range filters on a single field) — exactly what its automatic single-field indexes serve — and every other condition is checked in memory. `findMany` with both a filter and a `sortBy` sorts in memory. So the verification-token lookup (`identifier ==` ordered by `createdAt desc`), the 1.7.22 consume cleanup (`identifier ==`, `id !=`, `createdAt <=`), session lists (`userId ==`, `expiresAt >`) and the rate limiter's `incrementOne` guards all work without a composite index; `tests/null-and-id-conditions.test.ts` records the filters each one sends.
+No composite index is required. Every method, plain and transactional, reads through `readMatches` in `src/firebase-adapter.ts`: per OR group, Firestore gets only the equality filters (or, when there are none, the range filters on a single field) — exactly what its automatic single-field indexes serve — and every other condition is checked in memory. `findMany` with both a filter and a `sortBy` sorts in memory. So the verification-token lookup (`identifier ==` ordered by `createdAt desc`), the 1.7.22 consume cleanup (`identifier ==`, `id !=`, `createdAt <=`), session lists (`userId ==`, `expiresAt >`) and the rate limiter's `incrementOne` guards all work without a composite index; `tests/null-and-id-conditions.test.ts` records the filters each one sends. An unfiltered `findMany` sorted by a field some documents lack (admin `listUsers` sorted by `image`) also sorts in memory, because Firestore's `orderBy` returns only documents that have the field: `serverSortField` checks with two `count()` aggregations, and a descending sort on `id` always runs in memory. The in-memory sort follows Firestore's order (missing or null first ascending, ties by document id); `tests/unfiltered-sort.test.ts` pins it.
 
 Older versions required composite indexes — on the verification collection (`identifier` ASC, `createdAt` DESC, `__name__` DESC; < v1.1) and on `rateLimit` (< v1.3). If a user reports `9 FAILED_PRECONDITION: The query requires an index` (often surfaced by Better Auth as `Failed to parse state`), the fix is to upgrade — not to create the index.
 
@@ -79,7 +79,7 @@ Older versions required composite indexes — on the verification collection (`i
 
 - 1.7 made `incrementOne` and `consumeOne` **required** on custom adapters and removed the `transaction(findMany + updateMany)` fallback. Both are implemented natively in `src/firebase-adapter.ts` — on the plain adapter *and* on the transaction adapter (`runWithTransaction` hands whatever our `transaction()` passes to its callback to plugins as the current adapter). Adding them is additive: 1.6 prefers a native implementation when present, so one codebase supports 1.6 and 1.7. CI runs the suite against both.
 - 1.7.0–1.7.2 identify accounts by `(issuer, accountId)`; `account.issuer` is required there. 1.7.3 went back to `(providerId, accountId)`, so it needs no backfill; the startup check and the issuer tests read `getAuthTables({}).account.fields.issuer` rather than the version, so they switch off on their own. Firestore has no `auth migrate`, so `backfillAccountIssuers` (`src/backfill-account-issuers.ts`, exposed as the CLI above) stamps existing documents. Rules mirror `@better-auth/core`: `credential` → `local:credential` (with `accountId = userId`), `siwe` → `local:siwe`, `google`/`apple`/`facebook`/`line` → the fixed real issuer their provider factory declares, and every provider that declares none → `local:oauth:<encodeURIComponent(providerId)>`. Providers whose real issuer depends on configuration or on the token (`cognito`, `paybin`, `microsoft`, and the fixed-id generic-OAuth helpers `okta`, `auth0`, `keycloak`, `microsoft-entra-id`) are **left unresolved** rather than guessed — supply them via `issuers` / `resolveIssuer` / `--issuer`. Do not "simplify" this back to a blanket `local:oauth:<providerId>`: that was the v1.3.0 bug, and it silently locked out every Google user until sign-in failed in production. Documents that v1.3.0 already mis-stamped are detected and repaired (`legacyIssuersRepaired`) even without `overwrite`, since 1.7 itself never writes that pairing. `warnIfAccountsLackIssuer` in `src/firebase-adapter.ts` runs once per process when the adapter is bound to a `betterAuth()` instance whose schema has `issuer` (two `count()` aggregations; `orderBy(issuer)` excludes documents missing the field) and warns with the exact command.
-- `create` is an INSERT, never an upsert: both the plain and the transaction adapter write new documents with `create()` (a create staged over a delete of the same ref in one transaction is the one `set()`), so a second create with the same id fails the way it does in SQL and MongoDB. better-auth's first-writer-wins reservations (`reserveVerificationValue` — SAML assertion and DPoP proof replay protection, the SIWE email claim, the 1.7 unverified-account cleanup lock) depend on that failure. Firestore has no unique constraints; the one better-auth relies on, `rateLimit.key`, is restored by keying that model's documents by a SHA-256 of the key (`uniqueKeyDocId`), so a burst of concurrent first requests cannot create one row — and one budget — per request. `tests/create-uniqueness.test.ts` pins both.
+- `create` is an INSERT, never an upsert: both the plain and the transaction adapter write new documents with `create()` (a create staged over a delete of the same ref in one transaction is the one `set()`), so a second create with the same id fails the way it does in SQL and MongoDB. better-auth's first-writer-wins reservations (`reserveVerificationValue` — SAML assertion and DPoP proof replay protection, the SIWE email claim, the 1.7 unverified-account cleanup lock) depend on that failure. The failure must also read as a unique violation: 1.7.28+ stores OTP verification rows under an id derived from the identifier, and when concurrent sends race on it, `createOrFindVerification` returns the stored row only if `isUniqueViolation` (`@better-auth/core/db/internal`) accepts the error. That check knows SQL, MongoDB and Prisma codes, or a "duplicate key" message on an error with no `code`, and it returns the verdict of any `cause`. So `asUniqueViolation` replaces Firestore's gRPC `6 ALREADY_EXISTS`, from the plain `create()` and from the transaction commit where staged creates fail, with a plain `Error` whose message starts `Duplicate key:`, with no `code` and no `cause`. Firestore has no unique constraints; the one better-auth relies on, `rateLimit.key`, is restored by keying that model's documents by a SHA-256 of the key (`uniqueKeyDocId`), so a burst of concurrent first requests cannot create one row — and one budget — per request. `tests/create-uniqueness.test.ts` pins all of it.
 - Where clauses mean the same thing in every method (`readMatches` → `planGroup` per OR group → `matchesCondition` for the in-memory part), inside and outside transactions; the first clause's `connector` is ignored. Two Firestore facts drive the design:
   - Document IDs are metadata, not fields: `where("id", …)` matches nothing. An `id` `eq`/`in` reads those documents by ref; every other `id` condition (`ne`, `not_in`, ranges) is compared with the document id in memory. better-auth pairs `id` with other clauses (`consumeOne` on a device code, `findTeamById` with `organizationId`, `findMany` with `id in […]` plus a range), and 1.7.22's `consumeVerificationValue` deletes `[identifier ==, id != latest.id, createdAt <= latest.createdAt]` inside its transaction.
   - The adapter never writes `undefined`, so an optional field nobody set is *missing*, and Firestore's `== null` only matches a stored null. Null therefore follows SQL and is evaluated in memory: `eq null` (IS NULL) matches a missing or null field, `ne null` (IS NOT NULL) only a value, and every other comparison with a missing or null field is false. 1.7.22 depends on it: oauth-provider's `findConsent` (`referenceId == null`), refresh-token rotation (`incrementOne` guarded by `revoked == null`), device-code approval (`userId == null`), `invalidateRefreshFamily` (`refreshId != null`).
@@ -118,6 +118,7 @@ pnpm build         # Build the project (outputs to dist/)
 pnpm typecheck     # Typecheck src + tests without emitting
 pnpm test          # Run tests (requires FIRESTORE_EMULATOR_HOST)
 pnpm verify:pack   # Pack the tarball and import/type-check it from a scratch consumer (after pnpm build)
+pnpm test:example <name>  # Run examples/<name> on the packed build against the emulator (after pnpm build; needs Docker)
 pnpm lint          # Check for linting issues
 pnpm lint:fix      # Fix auto-fixable linting issues
 ```
@@ -135,9 +136,20 @@ docker run -d --rm -p 8080:8080 google/cloud-sdk:emulators \
 FIRESTORE_EMULATOR_HOST=localhost:8080 pnpm vitest run
 ```
 
-CI runs three things on every PR: the lint/build/test job as a matrix against the lockfile's Better Auth (1.7) and the latest 1.6 (`pnpm add -D better-auth@1.6`), each ending with `pnpm verify:pack`; and a `types` job that typechecks and builds under TypeScript 5, 6 and 7. Keep all of them green — the adapter promises to work with every combination.
+CI runs four things on every PR: the lint/build/test job as a matrix against the lockfile's Better Auth (1.7), the newest 1.7 release on npm, and the latest 1.6, each ending with `pnpm verify:pack`; a `types` job that typechecks and builds under TypeScript 5, 6 and 7; and an `example` job per folder under `examples/` (below). Keep all of them green — the adapter promises to work with every combination. The matrix step pins each line's newest release as an exact devDependency (`npm view`, then `npm pkg set` and `pnpm install`), because `pnpm add -D better-auth@1.7` keeps the locked 1.7.x and the existing caret, and `pnpm verify:pack` installs whatever that spec resolves to; on 1.7 it also pins the matching `@better-auth/test-utils`. Dependabot (`.github/dependabot.yml`) opens a weekly PR that bumps `better-auth` and `@better-auth/*` together, apart from the other dev dependencies; `examples/nextjs` (its own lockfile) and GitHub Actions get their own weekly updates.
 
 `tests/conformance.test.ts` runs Better Auth's own adapter conformance suite (`@better-auth/test-utils/adapter`) in a separate emulator project. Keep `@better-auth/test-utils` on the same version as the `better-auth` devDependency; the file skips itself on the 1.6 job. Only `findMany - should select fields` is disabled, because `findMany` ignores `select`.
+
+`pnpm test:example <name>` (`scripts/test-example.sh`, assertions in `scripts/test-example.mjs`) is the integration test for each example app. It packs this repo's build and installs it into a temp copy of `examples/<name>`, failing unless that copy resolved the packed version, not the npm release. It then starts a Firestore emulator container (unless `FIRESTORE_EMULATOR_HOST` is set), runs `pnpm build` and `pnpm start`, and checks over HTTP that:
+
+- sign-up sets a session cookie;
+- `get-session` returns the user;
+- the user, session and account documents exist;
+- `/protected` loads when signed in and redirects when signed out;
+- sign-out deletes the session;
+- email/password sign-in starts a new one.
+
+An example folder must build with `pnpm build`, serve with `pnpm start` on `$PORT`, mount Better Auth at `/api/auth`, guard `/protected` with the session, and read `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and the `FIREBASE_*` trio. The `list-examples` job finds every folder under `examples/`, so a new example only needs to meet that contract.
 
 ## Commit Messages
 
@@ -148,6 +160,25 @@ Follow Conventional Commits:
 - `docs: description` — Documentation changes
 - `chore: description` — Build/tooling changes
 - `test: description` — Test changes
+
+### What publishes a release
+
+Nothing publishes on merge. A maintainer runs the Release workflow by hand
+(`gh workflow run release.yml -R yultyyev/better-auth-firestore`), and
+`semantic-release` then publishes from the commits on `main` since the last tag:
+`feat` (minor), `fix` and `perf` (patch), `chore(security)` (patch), and a
+`BREAKING CHANGE` footer on any type (major). Without that footer, `chore`,
+`test`, `ci` and `docs` never publish, and never appear in the changelog. See
+[.github/RELEASE.md](./.github/RELEASE.md).
+
+Dependency bumps land as `chore(deps)` / `chore(deps-dev)` and are inert on
+purpose: the package ships only `dist/` and `bin/` and declares every runtime
+dependency as a peer, so a bump cannot change the published artifact. Merge
+Dependabot PRs as-is.
+
+Use `fix(deps):` or `chore(security):` when a change *should* reach consumers --
+a `peerDependencies` range change, or a rebuild worth publishing. Those cut a
+patch.
 
 ## References
 
