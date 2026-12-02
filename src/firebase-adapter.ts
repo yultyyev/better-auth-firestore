@@ -582,36 +582,30 @@ function matchesWhere(
 /**
  * Normalizes a value for in-memory comparison: Dates compare by instant
  * (Firestore hands Timestamps back as fresh Date objects, so `===` would
- * never match), everything else as-is.
+ * never match), a string's lone surrogates read as the U+FFFD Firestore
+ * stores for them, everything else as-is.
  */
 function comparable(value: unknown): unknown {
-	return value instanceof Date ? value.getTime() : value;
+	if (value instanceof Date) return value.getTime();
+	return typeof value === "string"
+		? value.replace(/\p{Cs}/gu, "\uFFFD")
+		: value;
 }
 
 const isNullish = (value: unknown): value is null | undefined =>
 	value === null || value === undefined;
 
 /**
- * Relational comparison with SQL/Firestore semantics: a missing or null
- * field never satisfies a range guard. Plain JS would coerce `null` to 0
- * and let e.g. `lockedUntil <= now` pass for a row that was never locked.
- */
-/**
- * Compares strings the way Firestore orders them: by their UTF-8 bytes,
- * which is code point order. `<` compares UTF-16 code units, which puts an
- * emoji before U+E000. A lone surrogate counts as U+FFFD, the character
- * Firestore stores for it.
+ * Compares well-formed strings the way Firestore orders them: by their
+ * UTF-8 bytes, which is code point order. `<` compares UTF-16 code units,
+ * which puts an emoji before U+E000.
  */
 function compareStrings(a: string, b: string): number {
-	const pointAt = (s: string, i: number) => {
-		const point = s.codePointAt(i) as number;
-		return point >= 0xd800 && point <= 0xdfff ? 0xfffd : point;
-	};
 	let i = 0;
 	let j = 0;
 	while (i < a.length && j < b.length) {
-		const x = pointAt(a, i);
-		const y = pointAt(b, j);
+		const x = a.codePointAt(i) as number;
+		const y = b.codePointAt(j) as number;
 		if (x !== y) return x - y;
 		i += x > 0xffff ? 2 : 1;
 		j += y > 0xffff ? 2 : 1;
@@ -619,6 +613,11 @@ function compareStrings(a: string, b: string): number {
 	return (i < a.length ? 1 : 0) - (j < b.length ? 1 : 0);
 }
 
+/**
+ * Relational comparison with SQL/Firestore semantics: a missing or null
+ * field never satisfies a range guard. Plain JS would coerce `null` to 0
+ * and let e.g. `lockedUntil <= now` pass for a row that was never locked.
+ */
 function compareRelational(
 	left: unknown,
 	right: unknown,

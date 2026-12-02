@@ -265,6 +265,16 @@ describe("values too long for a Firestore query", () => {
 			where: [{ field: "name", operator: "lt", value: `${p}\uD800zz` }],
 		});
 		expect(rows.map((r) => r.id)).toEqual([stored.id]);
+
+		// The value it was written with finds it again.
+		const written = `${"b".repeat(1600)}\uD800`;
+		const row = await adapter.create<{ id: string }>({
+			model: "user",
+			data: userData(written, "written"),
+		});
+		await expect(
+			adapter.findOne({ model: "user", where: byEmail(written) }),
+		).resolves.toMatchObject({ id: row.id });
 	});
 
 	it.each([
