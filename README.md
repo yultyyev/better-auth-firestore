@@ -231,7 +231,7 @@ firestoreAdapter({
 
 | Better Auth | Status | Notes |
 |---|---|---|
-| `^1.7.0` | ✅ Recommended | Requires adapter v1.3+ (native `incrementOne`). Use 1.7.3 or later; deployments on 1.7.0–1.7.2 must run the [account issuer backfill](#upgrading-to-better-auth-17) first. |
+| `^1.7.0` | ✅ Recommended | Requires adapter v1.3+ (native `incrementOne`). Use 1.7.3 or later; deployments on 1.7.0–1.7.2 must run the [account issuer backfill](#upgrading-to-better-auth-17) first. CI tests the pinned 1.7 release and the newest one on npm. |
 | `^1.6.0` | ✅ Supported | Tested in CI alongside 1.7; the same adapter release works with both. |
 | `< 1.6` | ⚠️ Not covered by CI | Pin an older adapter release (≤ v1.2) if you need one. |
 
