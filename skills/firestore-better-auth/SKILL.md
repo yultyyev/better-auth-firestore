@@ -9,8 +9,8 @@ description: >-
   together with Firebase Authentication (pair with better-auth-firebase-auth
   for phone OTP, Google, and email/password sign-in), migrating from the
   Auth.js/NextAuth Firebase adapter to Better Auth, setting up Better Auth
-  with a Firebase/Firestore backend in Next.js, Node.js, or Firebase Cloud
-  Functions (Express behind Firebase Hosting), upgrading a
+  with a Firebase/Firestore backend in Next.js, NestJS, Node.js, or Firebase
+  Cloud Functions (Express behind Firebase Hosting), upgrading a
   Firestore-backed app to Better Auth 1.7 (account issuer backfill), or
   troubleshooting Firestore index errors, incrementOne errors, and
   FIREBASE_PRIVATE_KEY issues.
@@ -99,6 +99,8 @@ export const auth = betterAuth({
 ## Firestore composite index — not required (v1.1+)
 
 No composite index is required. The adapter never combines a `where` filter with a Firestore `orderBy`: it applies the filter server-side and sorts the results in memory. Verification-token lookups (`identifier ==` ordered by `createdAt desc`) work with Firestore's automatic single-field indexes alone. As of v1.3 the same holds for `rateLimit.storage: "database"`: the native `incrementOne` sends only equality filters to Firestore and checks the limiter's range guards in memory inside a transaction.
+
+An unfiltered `findMany` sorted by a field that some documents lack (for example the admin plugin's `listUsers` sorted by `image`) returns every document, missing values first when ascending: Firestore's `orderBy` would drop those documents, so the adapter checks with two `count()` aggregations and sorts such queries in memory.
 
 **If sign-in fails with `9 FAILED_PRECONDITION: The query requires an index`** (Better Auth may surface this as `Failed to parse state`), you are on an older version. **Upgrade to v1.1 or later** — do not create the index. Any composite index created for a previous version can be removed afterward.
 
@@ -208,6 +210,7 @@ No credentials or service account needed when using the emulator.
 |---|---|
 | Node 22+ | ✅ Required (LTS+). ESM build; `require()` needs Node 22.12+ |
 | Next.js on Vercel (Node.js runtime) | ✅ Recommended |
+| NestJS (Better Auth mounted with `@thallesp/nestjs-better-auth`) | ✅ |
 | Cloud Functions / Cloud Run | ✅ Default credentials, no key. Behind Firebase Hosting, name the session cookie `__session` with `advanced.useSecureCookies: false` (Hosting strips every other cookie) and read the client IP from `fastly-client-ip` (`advanced.ipAddress.ipAddressHeaders`) so rate limiting tells visitors apart (see [examples/cloud-functions](https://github.com/yultyyev/better-auth-firestore/tree/main/examples/cloud-functions)) |
 | Vercel Edge Runtime (`runtime = 'edge'`) | ❌ Admin SDK requires Node.js |
 | Cloudflare Workers | ❌ Admin SDK requires Node.js |

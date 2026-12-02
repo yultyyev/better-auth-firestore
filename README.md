@@ -161,6 +161,8 @@ Fix the FIREBASE_PRIVATE_KEY error in my Better Auth Firestore setup.
 ### 3. Firestore Index (Optional)
 
 > **No composite index is required.** As of v1.1, the adapter sorts filtered queries — including verification-token lookups — in memory, so Firestore's automatic single-field indexes are sufficient. As of v1.3 that includes `rateLimit.storage: "database"`: the adapter implements Better Auth's `incrementOne` natively and evaluates the limiter's range guards in memory inside a Firestore transaction, so only an equality filter on `key` ever reaches Firestore.
+>
+> An unfiltered `findMany` sorted by a field that some documents lack (for example the admin plugin's `listUsers` sorted by `image`) returns every document, missing values first when ascending: Firestore's `orderBy` would drop those documents, so the adapter checks with two `count()` aggregations and sorts such queries in memory.
 
 If you're upgrading from an earlier version that required composite indexes — on the verification collection (`identifier` ASC, `createdAt` DESC, before v1.1) or on `rateLimit` (`key`/`lastRequest` and `key`/`count`/`lastRequest`, before v1.3) — you can safely leave them in place or delete them; the adapter no longer depends on either.
 
@@ -254,6 +256,7 @@ Every version above is exercised in CI (typecheck + build). TypeScript is an
 |---|---|---|
 | Node 22+ | ✅ | Required (active LTS and newer). `import` works throughout; `require()` needs 22.12+ — see below. |
 | Next.js on Vercel (Node.js runtime) | ✅ | Default serverless runtime — fully supported |
+| NestJS | ✅ | Mount Better Auth with `@thallesp/nestjs-better-auth` — see [Usage with NestJS](#usage-with-nestjs) |
 | Cloud Functions / Cloud Run | ✅ | Default credentials, no key. Behind Firebase Hosting, name the session cookie `__session`: see [the recipe](#usage-with-firebase-cloud-functions) |
 | Vercel Edge Runtime (`runtime = 'edge'`) | ❌ | Firebase Admin SDK requires Node.js |
 | Cloudflare Workers | ❌ | Firebase Admin SDK requires Node.js |
@@ -491,6 +494,29 @@ export const api = onRequest({ secrets: [betterAuthSecret] }, app);
 Firebase Hosting strips every cookie except `__session` from requests it rewrites to a function ([docs](https://firebase.google.com/docs/hosting/manage-cache#using_cookies)), so with Better Auth's default cookie name every request after sign-up is signed out. The Hosting emulator forwards all cookies, so that only shows up after deploy. [`examples/cloud-functions`](./examples/cloud-functions) is the full app: emulator setup, deploy steps, what doesn't work behind the rewrite (OAuth `state`, cookie cache), calling the function URL directly, and bearer tokens for a frontend on another origin. CI runs it on the Functions and Hosting emulators.
 
 With pnpm, also add `@google-cloud/functions-framework` to `dependencies`: Cloud Build refuses a pnpm function without it. Pin pnpm with `packageManager` too: Cloud Build otherwise installs the newest pnpm, whose defaults fail the build. Behind Hosting, `X-Forwarded-For` holds the client and a changing Google proxy, so without the `ipAddress` setting above Better Auth's rate limiter can't find the client IP and puts every visitor in one bucket. Hosting sets `Fastly-Client-IP` itself; the function's own URL passes it through as sent, which the example README covers.
+
+### Usage with NestJS
+
+Mount Better Auth with [`@thallesp/nestjs-better-auth`](https://github.com/ThallesP/nestjs-better-auth), the integration Better Auth's [NestJS guide](https://www.better-auth.com/docs/integrations/nestjs) uses, and pass it the Firestore-backed `auth` instance. Turn off Nest's body parser; Better Auth then answers on `/api/auth`.
+
+```ts
+// src/main.ts
+const app = await NestFactory.create(AppModule, {
+  bodyParser: false, // Required for Better Auth
+});
+```
+
+```ts
+// src/app.module.ts
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { auth } from "./auth.js";
+
+@Module({ imports: [AuthModule.forRoot({ auth })] })
+export class AppModule {}
+```
+
+[`examples/nestjs`](https://github.com/yultyyev/better-auth-firebase-auth/tree/main/examples/nestjs) in `better-auth-firebase-auth` is a complete NestJS app with this adapter and Firebase sign-in. Its CI test signs in through Nest against the Firebase Auth and Firestore emulators and checks the user, session and account documents.
 
 ### Usage in Node.js script
 
