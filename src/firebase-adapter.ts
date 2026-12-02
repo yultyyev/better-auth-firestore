@@ -359,7 +359,7 @@ function copyContainer(
 	const result: Record<string, unknown> = {};
 	let changed = false;
 	for (const k in value) {
-		if (!Object.hasOwn(value, k)) continue;
+		if (!Object.prototype.hasOwnProperty.call(value, k)) continue;
 		const v = (value as Record<string, unknown>)[k];
 		// The SDK copies keys by assignment, which turns an own `__proto__`
 		// key into a prototype: Firestore never stores it, and neither does
