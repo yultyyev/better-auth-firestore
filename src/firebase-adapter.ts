@@ -756,11 +756,12 @@ const isRangeOperator = (op: string): boolean =>
  */
 const MAX_QUERY_BYTES = 1499;
 
-/** Whether Firestore can be sent `value`, or each value of an `in` list, for `op`. */
+/** Whether Firestore can be sent `value` (for `in`, each value of the list) for `op`. */
 function fitsQuery(op: string, value: unknown): boolean {
 	// `applyOperator` bounds `starts_with` by `value + ""`, 3 bytes more.
 	const extra = op === "starts_with" ? 3 : 0;
-	return (Array.isArray(value) ? value : [value]).every(
+	const values = op === "in" && Array.isArray(value) ? value : [value];
+	return values.every(
 		(v) =>
 			typeof v !== "string" ||
 			Buffer.byteLength(v, "utf8") + extra <= MAX_QUERY_BYTES,
@@ -800,38 +801,55 @@ function prefixRange(field: string, value: string): WhereCondition[] {
 	return range;
 }
 
+/** Two long values with the same key are read by the same `prefixRange`. */
+const prefixKey = (value: string): string =>
+	JSON.stringify(prefixRange("", value).map((w) => w.value));
+
 /**
- * Splits an AND group whose `in` list holds a value too long for a query
- * into groups that each read one such value on its own (OR semantics:
- * `readMatches` merges them), next to a group with the short values.
+ * An equality Firestore can evaluate: an `id` read, or an `eq` / `in` that
+ * `planGroup` sends to Firestore.
+ */
+function isServerEquality(w: WhereCondition): boolean {
+	const op = operatorOf(w);
+	if (w.field === "id") return op === "eq" || op === "in";
+	if (w.mode === "insensitive" || !fitsQuery(op, w.value)) return false;
+	if (op === "eq") return !isNullish(w.value);
+	return op === "in" && Array.isArray(w.value) && !w.value.some(isNullish);
+}
+
+/**
+ * Splits an AND group whose `in` list holds values too long for a query
+ * into groups `readMatches` merges (OR semantics): one with the short
+ * values, and one per prefix the long values share, which `planGroup` reads
+ * by that prefix. Only when the list would be the group's Firestore filter:
+ * with another equality, the list is checked in memory on what it reads.
  */
 function splitLongIn(group: WhereCondition[]): WhereCondition[][] {
 	const target = group.find(
 		(w) =>
 			w.field !== "id" &&
+			w.mode !== "insensitive" &&
 			operatorOf(w) === "in" &&
 			Array.isArray(w.value) &&
 			!fitsQuery("in", w.value),
 	);
-	if (!target) return [group];
+	if (!target || group.some((w) => w !== target && isServerEquality(w)))
+		return [group];
 	const values = target.value as unknown[];
 	const short = values.filter((v) => fitsQuery("eq", v));
-	const replace = (cond: WhereCondition) =>
-		group.map((w) => (w === target ? cond : w));
-	return [
-		...(short.length > 0
-			? [replace({ ...target, value: short as WhereCondition["value"] })]
-			: []),
-		...values
-			.filter((v) => !fitsQuery("eq", v))
-			.map((v) =>
-				replace({
-					...target,
-					operator: "eq",
-					value: v as WhereCondition["value"],
-				}),
+	const long = new Map<string, unknown[]>();
+	for (const v of values) {
+		if (fitsQuery("eq", v)) continue;
+		const key = prefixKey(v as string);
+		long.set(key, [...(long.get(key) ?? []), v]);
+	}
+	return [short, ...long.values()]
+		.filter((list) => list.length > 0)
+		.map((list) =>
+			group.map((w) =>
+				w === target ? { ...w, value: list as WhereCondition["value"] } : w,
 			),
-	];
+		);
 }
 
 /** Plans one AND group, or returns `null` when it cannot match a document. */
@@ -863,19 +881,12 @@ function planGroup(group: WhereCondition[]): GroupPlan | null {
 	const equality: WhereCondition[] = [];
 	for (const w of group) {
 		const op = operatorOf(w);
-		if (op === "in") {
-			if (Array.isArray(w.value) && w.value.length === 0) return null;
-			// One `in` per query keeps Firestore's disjunction limit out of reach.
-			if (
-				serverSafe(w) &&
-				Array.isArray(w.value) &&
-				!w.value.some(isNullish) &&
-				!equality.some((e) => operatorOf(e) === "in")
-			)
-				equality.push(w);
-		} else if (op === "eq" && serverSafe(w) && !isNullish(w.value)) {
-			equality.push(w);
-		}
+		if (op === "in" && Array.isArray(w.value) && w.value.length === 0)
+			return null;
+		if (!isServerEquality(w)) continue;
+		// One `in` per query keeps Firestore's disjunction limit out of reach.
+		if (op === "in" && equality.some((e) => operatorOf(e) === "in")) continue;
+		equality.push(w);
 	}
 	if (equality.length > 0)
 		return {
@@ -883,23 +894,34 @@ function planGroup(group: WhereCondition[]): GroupPlan | null {
 			memory: group.filter((w) => !equality.includes(w)),
 		};
 
-	// An equality or prefix too long for a query still narrows the read
-	// better than a range on another field would.
-	const long = group.find((w) => {
+	// A value too long for a query still narrows the read better than a range
+	// on another field would: an equality, a prefix, or an `in` whose values
+	// `splitLongIn` grouped by the prefix they share.
+	const longValue = (w: WhereCondition): string | undefined => {
 		const op = operatorOf(w);
-		return (
-			(op === "eq" || op === "starts_with") &&
-			w.field !== "id" &&
-			w.mode !== "insensitive" &&
-			typeof w.value === "string" &&
-			!fitsQuery(op, w.value)
-		);
-	});
-	if (long)
-		return {
-			server: prefixRange(long.field, long.value as string),
-			memory: group,
-		};
+		if (w.field === "id" || w.mode === "insensitive") return undefined;
+		if (op === "eq" || op === "starts_with")
+			return typeof w.value === "string" && !fitsQuery(op, w.value)
+				? w.value
+				: undefined;
+		if (op !== "in" || !Array.isArray(w.value) || w.value.length === 0)
+			return undefined;
+		const [first] = w.value;
+		return typeof first === "string" &&
+			w.value.every(
+				(v) =>
+					typeof v === "string" &&
+					!fitsQuery("eq", v) &&
+					prefixKey(v) === prefixKey(first),
+			)
+			? first
+			: undefined;
+	};
+	for (const w of group) {
+		const value = longValue(w);
+		if (value !== undefined)
+			return { server: prefixRange(w.field, value), memory: group };
+	}
 
 	const ranges = group.filter((w) => {
 		const op = operatorOf(w);

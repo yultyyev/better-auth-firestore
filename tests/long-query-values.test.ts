@@ -241,7 +241,8 @@ describe("values too long for a Firestore query", () => {
 				{ field: "createdAt", operator: "lte", value: new Date() },
 			]),
 		).toEqual(["email >=", "email <"]);
-		// Each long element of an `in` list is read on its own.
+		// The short values of an `in` list are read together, the long ones by
+		// the prefix they share: once for a value and its twin.
 		expect(
 			await sent([
 				{
@@ -251,6 +252,57 @@ describe("values too long for a Firestore query", () => {
 				},
 			]),
 		).toEqual(["email in", "email >=", "email <"]);
+		expect(
+			await sent([{ field: "email", operator: "in", value: [LONG, TWIN] }]),
+		).toEqual(["email >=", "email <"]);
+		// With another equality, the list is checked in memory on what it reads.
+		expect(
+			await sent([
+				{ field: "name", value: "real" },
+				{ field: "email", operator: "in", value: [LONG, "short@example.com"] },
+			]),
+		).toEqual(["name =="]);
+		// A case-insensitive list can't be sent at all; it is read once.
+		expect(
+			await sent([
+				{
+					field: "email",
+					operator: "in",
+					value: [LONG, TWIN],
+					mode: "insensitive",
+				},
+			]),
+		).toEqual([]);
+	});
+
+	it("reads each row once for an `in` list of long values", async () => {
+		const { adapter, real, twin, short } = await seed();
+		const rows = await adapter.findMany<{ id: string }>({
+			model: "user",
+			where: [
+				{
+					field: "email",
+					operator: "in",
+					value: [LONG, TWIN, "short@example.com", LONG.toUpperCase()],
+				},
+			],
+		});
+		expect(rows.map((r) => r.id).sort()).toEqual(
+			[real.id, twin.id, short.id].sort(),
+		);
+		await expect(
+			adapter.count({
+				model: "user",
+				where: [
+					{
+						field: "email",
+						operator: "in",
+						value: [LONG.toUpperCase()],
+						mode: "insensitive",
+					},
+				],
+			}),
+		).resolves.toBe(1);
 	});
 
 	it("signs up and signs in with a long email", async () => {
