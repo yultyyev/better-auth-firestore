@@ -260,8 +260,31 @@ function normalizeSessionWriteData(
 /** How deep the Admin SDK lets maps and arrays nest (its `MAX_DEPTH`). */
 const MAX_NESTING = 20;
 
-/** A document holds at most 1 MiB, so no stored array is longer. */
+/**
+ * A document holds at most 1 MiB, and every array element or map entry
+ * takes at least a byte of it.
+ */
 const MAX_DOCUMENT_BYTES = 1_048_576;
+
+/** What is left of one write's `MAX_DOCUMENT_BYTES` while it is copied. */
+interface CopyBudget {
+	left: number;
+}
+
+/**
+ * Takes `count` elements or entries from `budget`. A write that needs more
+ * can't fit in a document; refusing it here keeps a sparse array's holes
+ * or a shared subtree's copies from filling the heap first. (The SDK would
+ * reject the holes, or drop them under `ignoreUndefinedProperties` and
+ * store the rest shifted.)
+ */
+function spend(budget: CopyBudget, count: number): void {
+	budget.left -= count;
+	if (budget.left < 0)
+		throw new Error(
+			`[better-auth-firestore] a value with more than ${MAX_DOCUMENT_BYTES} elements can't fit in a Firestore document (at most ${MAX_DOCUMENT_BYTES} bytes)`,
+		);
+}
 
 /**
  * A value as Firestore can store it. The Admin SDK rejects `undefined`
@@ -273,24 +296,22 @@ const MAX_DOCUMENT_BYTES = 1_048_576;
  * dropped, `undefined` array elements as null. Other values (Dates,
  * Timestamps, Firestore sentinels) are kept as they are.
  */
-function storableValue(value: unknown, ancestors: object[] = []): unknown {
+function storableValue(
+	value: unknown,
+	budget: CopyBudget,
+	ancestors: object[] = [],
+): unknown {
 	if (!value || typeof value !== "object") return value;
 	// Too deep, or a cycle: left as it is, for the SDK to reject.
 	if (ancestors.length > MAX_NESTING || ancestors.includes(value)) return value;
 	const path = [...ancestors, value];
 	if (Array.isArray(value)) {
-		// Every element takes at least a byte. The SDK would reject the holes,
-		// or drop them under `ignoreUndefinedProperties` and store the rest
-		// shifted, so this refuses the array before filling them.
-		if (value.length > MAX_DOCUMENT_BYTES)
-			throw new Error(
-				`[better-auth-firestore] an array of ${value.length} elements can't fit in a Firestore document (at most ${MAX_DOCUMENT_BYTES} bytes)`,
-			);
+		spend(budget, value.length);
 		// Every index, holes included, as `JSON.stringify` reads them.
 		const result: unknown[] = [];
 		for (let i = 0; i < value.length; i++) {
 			const v = value[i];
-			result.push(v === undefined ? null : storableValue(v, path));
+			result.push(v === undefined ? null : storableValue(v, budget, path));
 		}
 		return result;
 	}
@@ -304,13 +325,15 @@ function storableValue(value: unknown, ancestors: object[] = []): unknown {
 		value.constructor?.name !== "Object"
 	)
 		return value;
+	const entries = Object.entries(value);
+	spend(budget, entries.length);
 	const result: Record<string, unknown> = {};
-	for (const [k, v] of Object.entries(value)) {
+	for (const [k, v] of entries) {
 		// The SDK copies keys by assignment, which turns an own `__proto__`
 		// key into a prototype: Firestore never stores it, and neither does
 		// this copy.
 		if (v === undefined || k === "__proto__") continue;
-		result[k] = storableValue(v, path);
+		result[k] = storableValue(v, budget, path);
 	}
 	return result;
 }
@@ -326,8 +349,10 @@ function normalizeWriteData(
 	const normalizedModel = model.toLowerCase().replace(/s$/, "");
 	const normalized =
 		normalizedModel === "session" ? normalizeSessionWriteData(data) : data;
+	const budget: CopyBudget = { left: MAX_DOCUMENT_BYTES };
 	const result: Record<string, any> = {};
-	for (const [k, v] of Object.entries(normalized)) result[k] = storableValue(v);
+	for (const [k, v] of Object.entries(normalized))
+		result[k] = storableValue(v, budget);
 	return result;
 }
 

@@ -222,6 +222,29 @@ describe("`undefined` inside a json value", () => {
 				data: { ...userData("huge@example.com"), prefs: { huge } },
 			}),
 		).rejects.toThrow(/can't fit in a Firestore document/);
+
+		// The limit is per write: three references to one 600,000-slot array.
+		const shared: unknown[] = [1];
+		shared.length = 600_000;
+		await expect(
+			adapter.create({
+				model: "user",
+				data: {
+					...userData("shared@example.com"),
+					prefs: { a: shared, b: shared, c: shared },
+				},
+			}),
+		).rejects.toThrow(/can't fit in a Firestore document/);
+
+		// So is a shared subtree, copied once per reference: 2^20 leaves.
+		let tree: Record<string, unknown> = { leaf: 1 };
+		for (let i = 0; i < 20; i++) tree = { l: tree, r: tree };
+		await expect(
+			adapter.create({
+				model: "user",
+				data: { ...userData("tree@example.com"), prefs: tree },
+			}),
+		).rejects.toThrow(/can't fit in a Firestore document/);
 	});
 
 	it("leaves values that aren't maps to the SDK", async () => {
