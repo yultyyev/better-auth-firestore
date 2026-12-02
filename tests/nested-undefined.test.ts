@@ -178,7 +178,6 @@ describe("`undefined` inside a json value", () => {
 		expect(Object.getPrototypeOf(row.prefs.parsed)).toBe(Object.prototype);
 		expect(Object.keys(row.prefs.parsed)).toEqual(["a"]);
 		expect(row.prefs.parsed.inherited).toBeUndefined();
-		expect(row.prefs.indexed).toEqual([1, 2]);
 		expect({ ...row.prefs.foreign }).toEqual({ kept: 1 });
 		const stored = (
 			await db.collection(COLLECTIONS.users).doc(row.id).get()
@@ -186,6 +185,7 @@ describe("`undefined` inside a json value", () => {
 		expect(stored.sparse).toEqual([1, null, 3]);
 		expect({ ...stored.foreign }).toEqual({ kept: 1 });
 		expect(Object.keys(stored.parsed)).toEqual(["a"]);
+		expect(stored.indexed).toEqual([1, 2]);
 	});
 
 	it("leaves a cycle to Firestore's own validation", async () => {
@@ -251,20 +251,23 @@ describe("`undefined` inside a json value", () => {
 		expect(stored.prefs).toHaveLength(1024);
 		expect(stored.prefs[0]).toEqual({});
 
-		// ...and a shared map is walked once, not once per reference: 1,000
-		// references to a map of 1,000,000 undefined properties return at once.
-		const wide = Object.fromEntries(
-			Array.from({ length: 1_000_000 }, (_, i) => [`p${i}`, undefined]),
-		);
-		const started = Date.now();
+		// ...and a shared map is read once, not once per reference.
+		let reads = 0;
+		const counted = Object.defineProperty({}, "optional", {
+			enumerable: true,
+			get: () => {
+				reads++;
+				return undefined;
+			},
+		});
 		await adapter.create({
 			model: "user",
 			data: {
-				...userData("wide@example.com"),
-				prefs: { refs: Array.from({ length: 1_000 }, () => wide) },
+				...userData("shared-map@example.com"),
+				prefs: { refs: Array.from({ length: 1_000 }, () => counted) },
 			},
 		});
-		expect(Date.now() - started).toBeLessThan(3_000);
+		expect(reads).toBe(1);
 
 		// So is a shared subtree, copied once per reference: 2^20 leaves.
 		let tree: Record<string, unknown> = { leaf: 1 };
@@ -288,6 +291,23 @@ describe("`undefined` inside a json value", () => {
 				data: { ...userData("args@example.com"), prefs: { args } },
 			}),
 		).rejects.toThrow(/is not a valid Firestore document/);
+	});
+
+	it("finds a staged row by the json array it was written with", async () => {
+		const { adapter } = await auth.$context;
+		const tags = ["a", "b"];
+		const found = await adapter.transaction(async (tx) => {
+			const created = await tx.create<{ id: string }>({
+				model: "user",
+				data: { ...userData("array@example.com"), prefs: tags },
+			});
+			const row = await tx.findOne<{ id: string }>({
+				model: "user",
+				where: [{ field: "prefs", value: tags }],
+			});
+			return { created, row };
+		});
+		expect(found.row?.id).toBe(found.created.id);
 	});
 
 	it("lets a server-side updateUser call store such a value", async () => {

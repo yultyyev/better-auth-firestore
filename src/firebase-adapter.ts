@@ -322,7 +322,11 @@ function storableValue(
 	return copy;
 }
 
-/** `storableValue` of an array or a map; any other object as it is. */
+/**
+ * `storableValue` of an array or a map: a copy when something in it had to
+ * change, the value itself otherwise (so a transaction still finds a staged
+ * row by the array it wrote). Any other object as it is.
+ */
 function copyContainer(
 	value: object,
 	budget: CopyBudget,
@@ -333,11 +337,14 @@ function copyContainer(
 		spend(budget, length);
 		// Every index, holes included, as `JSON.stringify` reads them.
 		const result: unknown[] = [];
+		let changed = false;
 		for (let i = 0; i < length; i++) {
 			const v = value[i];
-			result.push(v === undefined ? null : storableValue(v, budget, path));
+			const stored = v === undefined ? null : storableValue(v, budget, path);
+			if (stored !== v) changed = true;
+			result.push(stored);
 		}
-		return result;
+		return changed ? result : value;
 	}
 	// The plain objects Firestore stores as maps (its own `isPlainObject`),
 	// including ones made in another realm.
@@ -350,17 +357,23 @@ function copyContainer(
 	)
 		return value;
 	const result: Record<string, unknown> = {};
+	let changed = false;
 	for (const k in value) {
 		if (!Object.hasOwn(value, k)) continue;
 		const v = (value as Record<string, unknown>)[k];
 		// The SDK copies keys by assignment, which turns an own `__proto__`
 		// key into a prototype: Firestore never stores it, and neither does
 		// this copy.
-		if (v === undefined || k === "__proto__") continue;
+		if (v === undefined || k === "__proto__") {
+			changed = true;
+			continue;
+		}
 		spend(budget, 1);
-		result[k] = storableValue(v, budget, path);
+		const stored = storableValue(v, budget, path);
+		if (stored !== v) changed = true;
+		result[k] = stored;
 	}
-	return result;
+	return changed ? result : value;
 }
 
 /**
