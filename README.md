@@ -1,6 +1,7 @@
 # better-auth-firestore
 
 [![npm version](https://img.shields.io/npm/v/better-auth-firestore.svg)](https://www.npmjs.com/package/better-auth-firestore)
+[![npm weekly downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.npmjs.org%2Fdownloads%2Fpoint%2Flast-week%2Fbetter-auth-firestore&query=%24.downloads&label=downloads&suffix=%2Fweek&labelColor=CB3837&color=CB3837&logo=npm&logoColor=white)](https://www.npmjs.com/package/better-auth-firestore)
 [![CI](https://github.com/yultyyev/better-auth-firestore/actions/workflows/release.yml/badge.svg)](https://github.com/yultyyev/better-auth-firestore/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![skills.sh](https://skills.sh/b/yultyyev/better-auth-firestore)](https://skills.sh/yultyyev/better-auth-firestore)
@@ -277,6 +278,8 @@ The adapter maintains the same data shape as Auth.js/NextAuth for seamless migra
 | `verificationTokens` | `identifier`, `token`, `expires` |
 
 > **Defaults:** Collections default to `users`, `sessions`, `accounts`, `verification_tokens` (snake_case) / `verificationTokens` (default). See [Options](#options) to customize collection names.
+>
+> **Document ids:** A row's `id` is its Firestore document id, so it follows [Firestore's rules](https://firebase.google.com/docs/firestore/quotas#collections_documents_and_fields): no `/`, not `.` or `..`, not `__.*__` (except `__id<n>__`, an imported Datastore numeric id), at most 1,500 bytes. A lookup by an id that breaks them (an invitation id a client sent, say) matches nothing, and creating a row with one fails with `is not a valid Firestore document id`. A custom `advanced.database.generateId` must return ids that follow the rules.
 >
 > **Note:** No composite index is required. Verification-token lookups are sorted in memory. See [Firebase Setup - Step 3](#3-firestore-index-optional) for details.
 
