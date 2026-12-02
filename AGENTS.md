@@ -96,6 +96,7 @@ Helper (optional, for advanced/direct-query setups only): `generateIndexSetupUrl
 - **Edge Runtime not supported** — Firebase Admin SDK requires Node.js. If a route sets `export const runtime = 'edge'`, the Admin SDK will not load. Standard Vercel deployments (Node.js serverless runtime) work fine.
 - **FIREBASE_PRIVATE_KEY newlines** — Environment variables often store the key with literal `\n` strings. Users must call `.replace(/\\n/g, "\n")`.
 - **Emulator support** — Set `FIRESTORE_EMULATOR_HOST=localhost:8080`; the Admin SDK automatically routes requests there. No credentials needed. The emulator does **not** enforce composite indexes, so index requirements only surface against real Firestore.
+- **`undefined` inside json values** — The Admin SDK rejects `undefined` anywhere in a document (`Cannot use "undefined" as a Firestore value`) unless the app set `ignoreUndefinedProperties`. A top-level `undefined` means "not set" and is skipped (`buildFirestoreWriteData`). Inside plain objects and arrays, `storableValue` (via `normalizeWriteData`, so every create, update and `incrementOne` `set`, plain and in transactions) stores what `JSON.stringify` keeps, which is what Better Auth itself stores for an adapter without JSON support: `undefined` properties dropped, `undefined` array elements as null. Dates, Timestamps and other non-plain values are kept. `tests/nested-undefined.test.ts` pins it.
 
 ## Sister Package
 
