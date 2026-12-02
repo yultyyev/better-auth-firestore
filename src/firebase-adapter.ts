@@ -257,6 +257,9 @@ function normalizeSessionWriteData(
 	return normalized;
 }
 
+/** How deep the Admin SDK lets maps and arrays nest (its `MAX_DEPTH`). */
+const MAX_NESTING = 20;
+
 /**
  * A value as Firestore can store it. The Admin SDK rejects `undefined`
  * anywhere in a document unless the app set `ignoreUndefinedProperties`, and
@@ -267,12 +270,18 @@ function normalizeSessionWriteData(
  * dropped, `undefined` array elements as null. Other values (Dates,
  * Timestamps, Firestore sentinels) are kept as they are.
  */
-function storableValue(value: unknown): unknown {
-	// `Array.from` visits holes too, which `JSON.stringify` writes as null.
-	if (Array.isArray(value))
-		return Array.from(value, (v) =>
-			v === undefined ? null : storableValue(v),
-		);
+function storableValue(value: unknown, depth = 0): unknown {
+	// Too deep, or a cycle: left as it is, for the SDK to reject.
+	if (depth > MAX_NESTING) return value;
+	if (Array.isArray(value)) {
+		// Every index, holes included, as `JSON.stringify` reads them.
+		const result: unknown[] = [];
+		for (let i = 0; i < value.length; i++) {
+			const v = value[i];
+			result.push(v === undefined ? null : storableValue(v, depth + 1));
+		}
+		return result;
+	}
 	if (!value || typeof value !== "object") return value;
 	// The plain objects Firestore stores as maps (its own `isPlainObject`),
 	// including ones made in another realm.
@@ -285,14 +294,11 @@ function storableValue(value: unknown): unknown {
 		return value;
 	const result: Record<string, unknown> = {};
 	for (const [k, v] of Object.entries(value)) {
-		if (v === undefined) continue;
-		// Defined, not assigned: an own `__proto__` key must stay a key.
-		Object.defineProperty(result, k, {
-			value: storableValue(v),
-			enumerable: true,
-			writable: true,
-			configurable: true,
-		});
+		// The SDK copies keys by assignment, which turns an own `__proto__`
+		// key into a prototype: Firestore never stores it, and neither does
+		// this copy.
+		if (v === undefined || k === "__proto__") continue;
+		result[k] = storableValue(v, depth + 1);
 	}
 	return result;
 }

@@ -158,25 +158,46 @@ describe("`undefined` inside a json value", () => {
 		const parsed = JSON.parse('{"__proto__": {"inherited": true}, "a": 1}');
 		parsed.dropped = undefined;
 		const foreign = runInNewContext("({ kept: 1, dropped: undefined })");
+		// Read by index, as JSON.stringify and the SDK do, not by iterator.
+		const indexed = Object.assign([1, 2], {
+			*[Symbol.iterator]() {
+				yield 9;
+			},
+		});
 		const row = await adapter.transaction((tx) =>
 			tx.create<{ id: string; prefs: Record<string, any> }>({
 				model: "user",
 				data: {
 					...userData("edge@example.com"),
-					prefs: { sparse, parsed, foreign },
+					prefs: { sparse, parsed, foreign, indexed },
 				},
 			}),
 		);
 		expect(row.prefs.sparse).toEqual([1, null, 3]);
+		// Firestore never stores an own `__proto__` key; nor does the row.
 		expect(Object.getPrototypeOf(row.prefs.parsed)).toBe(Object.prototype);
-		expect(Object.keys(row.prefs.parsed).sort()).toEqual(["__proto__", "a"]);
+		expect(Object.keys(row.prefs.parsed)).toEqual(["a"]);
 		expect(row.prefs.parsed.inherited).toBeUndefined();
+		expect(row.prefs.indexed).toEqual([1, 2]);
 		expect({ ...row.prefs.foreign }).toEqual({ kept: 1 });
 		const stored = (
 			await db.collection(COLLECTIONS.users).doc(row.id).get()
 		).get("prefs");
 		expect(stored.sparse).toEqual([1, null, 3]);
 		expect({ ...stored.foreign }).toEqual({ kept: 1 });
+		expect(Object.keys(stored.parsed)).toEqual(["a"]);
+	});
+
+	it("leaves a cycle to Firestore's own depth check", async () => {
+		const { adapter } = await auth.$context;
+		const cyclic: Record<string, unknown> = { a: 1, b: undefined };
+		cyclic.self = cyclic;
+		await expect(
+			adapter.create({
+				model: "user",
+				data: { ...userData("cycle@example.com"), prefs: cyclic },
+			}),
+		).rejects.toThrow(/deeper than 20 levels or contains a cycle/);
 	});
 
 	it("lets a server-side updateUser call store such a value", async () => {
