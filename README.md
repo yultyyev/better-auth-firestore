@@ -11,7 +11,7 @@
 - **Coming from Auth.js / NextAuth:** a drop-in replacement for the Auth.js Firebase adapter, with the same collection names and field shapes, so existing Firestore data needs no migration.
 - **Install:** `pnpm add better-auth-firestore firebase-admin better-auth`
 - **Docs:** [Quickstart](#quick-start) • [Options](#options) • [Better Auth 1.7 upgrade](#upgrading-to-better-auth-17) • [Migration](#migration-from-authjsnextauth) • [Emulator](#using-the-firestore-emulator)
-- **Examples:** [`/examples/minimal`](./examples/minimal) is a complete Next.js App Router app; [`/examples/cloud-functions`](./examples/cloud-functions) runs Better Auth on Express in a Firebase Cloud Function behind Firebase Hosting
+- **Examples:** [`/examples/nextjs`](./examples/nextjs) is a complete Next.js App Router app; [`/examples/cloud-functions`](./examples/cloud-functions) runs Better Auth on Express in a Firebase Cloud Function behind Firebase Hosting
 - **AI skill:** [`firestore-better-auth` on skills.sh](https://skills.sh/yultyyev/better-auth-firestore/firestore-better-auth) for Cursor, Claude Code, Codex & 70+ agents — `npx skills add yultyyev/better-auth-firestore` • [llms.txt](./llms.txt)
 
 > *"Use Firestore as the database for my Better Auth app."*
@@ -231,7 +231,7 @@ firestoreAdapter({
 
 | Better Auth | Status | Notes |
 |---|---|---|
-| `^1.7.0` | ✅ Recommended | Requires adapter v1.3+ (native `incrementOne`). Use 1.7.3 or later; deployments on 1.7.0–1.7.2 must run the [account issuer backfill](#upgrading-to-better-auth-17) first. |
+| `^1.7.0` | ✅ Recommended | Requires adapter v1.3+ (native `incrementOne`). Use 1.7.3 or later; deployments on 1.7.0–1.7.2 must run the [account issuer backfill](#upgrading-to-better-auth-17) first. CI tests the pinned 1.7 release and the newest one on npm. |
 | `^1.6.0` | ✅ Supported | Tested in CI alongside 1.7; the same adapter release works with both. |
 | `< 1.6` | ⚠️ Not covered by CI | Pin an older adapter release (≤ v1.2) if you need one. |
 

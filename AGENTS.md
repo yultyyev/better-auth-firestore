@@ -33,7 +33,7 @@ src/
 tests/
   *.test.ts              # Vitest integration tests (run against Firestore Emulator)
 examples/
-  minimal/               # Minimal Next.js App Router example
+  nextjs/                # Next.js App Router example
   cloud-functions/       # Express in a Firebase Cloud Function behind Hosting (`__session` cookie)
 scripts/                 # Build/release scripts
 ```
@@ -137,7 +137,7 @@ docker run -d --rm -p 8080:8080 google/cloud-sdk:emulators \
 FIRESTORE_EMULATOR_HOST=localhost:8080 pnpm vitest run
 ```
 
-CI runs four things on every PR: the lint/build/test job as a matrix against the lockfile's Better Auth (1.7) and the latest 1.6 (`pnpm add -D better-auth@1.6`), each ending with `pnpm verify:pack`; a `types` job that typechecks and builds under TypeScript 5, 6 and 7; and an `example` job per folder under `examples/` (below). Keep all of them green — the adapter promises to work with every combination.
+CI runs four things on every PR: the lint/build/test job as a matrix against the lockfile's Better Auth (1.7), the newest 1.7 release on npm, and the latest 1.6, each ending with `pnpm verify:pack`; a `types` job that typechecks and builds under TypeScript 5, 6 and 7; and an `example` job per folder under `examples/` (below). Keep all of them green — the adapter promises to work with every combination. The matrix step pins each line's newest release as an exact devDependency (`npm view`, then `npm pkg set` and `pnpm install`), because `pnpm add -D better-auth@1.7` keeps the locked 1.7.x and the existing caret, and `pnpm verify:pack` installs whatever that spec resolves to; on 1.7 it also pins the matching `@better-auth/test-utils`. Dependabot (`.github/dependabot.yml`) opens a weekly PR that bumps `better-auth` and `@better-auth/*` together, apart from the other dev dependencies; `examples/nextjs` (its own lockfile) and GitHub Actions get their own weekly updates.
 
 `tests/conformance.test.ts` runs Better Auth's own adapter conformance suite (`@better-auth/test-utils/adapter`) in a separate emulator project. Keep `@better-auth/test-utils` on the same version as the `better-auth` devDependency; the file skips itself on the 1.6 job. Only `findMany - should select fields` is disabled, because `findMany` ignores `select`.
 
@@ -164,6 +164,25 @@ Follow Conventional Commits:
 - `docs: description` — Documentation changes
 - `chore: description` — Build/tooling changes
 - `test: description` — Test changes
+
+### What publishes a release
+
+Nothing publishes on merge. A maintainer runs the Release workflow by hand
+(`gh workflow run release.yml -R yultyyev/better-auth-firestore`), and
+`semantic-release` then publishes from the commits on `main` since the last tag:
+`feat` (minor), `fix` and `perf` (patch), `chore(security)` (patch), and a
+`BREAKING CHANGE` footer on any type (major). Without that footer, `chore`,
+`test`, `ci` and `docs` never publish, and never appear in the changelog. See
+[.github/RELEASE.md](./.github/RELEASE.md).
+
+Dependency bumps land as `chore(deps)` / `chore(deps-dev)` and are inert on
+purpose: the package ships only `dist/` and `bin/` and declares every runtime
+dependency as a peer, so a bump cannot change the published artifact. Merge
+Dependabot PRs as-is.
+
+Use `fix(deps):` or `chore(security):` when a change *should* reach consumers --
+a `peerDependencies` range change, or a rebuild worth publishing. Those cut a
+patch.
 
 ## References
 

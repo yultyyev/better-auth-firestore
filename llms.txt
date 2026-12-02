@@ -14,7 +14,7 @@ This package stores Better Auth users, sessions, accounts, and verification toke
 - [AI Assistant Skill (SKILL.md)](https://github.com/yultyyev/better-auth-firestore/blob/main/skills/firestore-better-auth/SKILL.md): Agent instructions for setup, index creation, env vars, and common mistakes
 - [AGENTS.md](https://github.com/yultyyev/better-auth-firestore/blob/main/AGENTS.md): Project context for AI assistants working on this codebase
 - [CONTRIBUTING.md](https://github.com/yultyyev/better-auth-firestore/blob/main/CONTRIBUTING.md): Development and contribution guidelines
-- [Minimal Next.js example](https://github.com/yultyyev/better-auth-firestore/tree/main/examples/minimal): Working App Router integration
+- [Next.js example](https://github.com/yultyyev/better-auth-firestore/tree/main/examples/nextjs): Working App Router integration
 - [Cloud Functions example](https://github.com/yultyyev/better-auth-firestore/tree/main/examples/cloud-functions): Better Auth on Express in a Firebase Cloud Function behind Firebase Hosting, tested on the Functions and Hosting emulators
 
 ## Package & ecosystem
