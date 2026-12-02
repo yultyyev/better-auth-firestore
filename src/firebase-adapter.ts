@@ -794,7 +794,9 @@ async function queryServer(
 	for (const chunk of getChunkedWhereClauses(conditions)) {
 		let q = buildQuery(col, chunk ?? [], mapper);
 		if (limit !== undefined) q = q.limit(limit - docs.length);
-		docs.push(...(await reader.query(q)));
+		// A loop, not `push(...)`: spreading a whole-collection read passes
+		// one argument per document and throws a RangeError past ~10^5.
+		for (const doc of await reader.query(q)) docs.push(doc);
 		if (limit !== undefined && docs.length >= limit) break;
 	}
 	return docs;
@@ -881,7 +883,11 @@ function exactServerQuery(
 	};
 }
 
-/** Sorts rows in memory, the way `findMany` does wherever Firestore can't. */
+/**
+ * Sorts rows in memory, the way `findMany` does wherever Firestore can't, in
+ * Firestore's own order: a missing or null value before every other value,
+ * ties by document id, both in the sort's direction.
+ */
 function sortRows(
 	rows: Record<string, any>[],
 	sortBy: { field: string; direction: "asc" | "desc" } | undefined,
@@ -891,10 +897,41 @@ function sortRows(
 	return [...rows].sort((a, b) => {
 		const aVal = a[sortBy.field];
 		const bVal = b[sortBy.field];
-		if (aVal < bVal) return -1 * dir;
-		if (aVal > bVal) return 1 * dir;
+		const aNull = isNullish(aVal);
+		if (aNull !== isNullish(bVal)) return (aNull ? -1 : 1) * dir;
+		if (!aNull && aVal < bVal) return -1 * dir;
+		if (!aNull && aVal > bVal) return 1 * dir;
+		if (a.id < b.id) return -1 * dir;
+		if (a.id > b.id) return 1 * dir;
 		return 0;
 	});
+}
+
+/**
+ * What Firestore can order `query` by for `sortBy.field`, or `undefined` when
+ * the sort has to happen in memory. `orderBy(field)` returns only documents
+ * that have the field, and the adapter never writes `undefined`, so a
+ * document without an optional field would silently drop out of the result.
+ * Firestore sorts only when no document matched by `query` lacks the field
+ * (two count aggregations). The document id is not a field: it sorts by
+ * `FieldPath.documentId()`, ascending only — Firestore rejects a descending
+ * key scan ("does not support descending key scans").
+ */
+async function serverSortField(
+	query: FirebaseFirestore.Query,
+	sortBy: { field: string; direction: "asc" | "desc" },
+	mapper: FieldMapper,
+): Promise<string | FieldPath | undefined> {
+	const { field, direction } = sortBy;
+	if (field === "id")
+		return direction === "desc" ? undefined : FieldPath.documentId();
+	const dbField = mapper.toDb(field);
+	// The probe orders the way the page will, so it uses the same index.
+	const [all, withField] = await Promise.all([
+		query.count().get(),
+		query.orderBy(dbField, direction).count().get(),
+	]);
+	return all.data().count === withField.data().count ? dbField : undefined;
 }
 
 /** Applies a `select` list: the selected fields that are set, plus `id`. */
@@ -1535,19 +1572,25 @@ export const firestoreAdapter: (
 					// document id; a range filter orders by its own field, so it
 					// takes a limit but no offset). A filtered and sorted query —
 					// the verification-token lookup (`identifier ==` ordered by
-					// `createdAt desc`) — is narrowed by Firestore and sorted here.
+					// `createdAt desc`) — is narrowed by Firestore and sorted here,
+					// and so is a sort on a field some documents lack
+					// (`serverSortField`).
 					const exact = exactServerQuery(col, where, mapper);
 					const filtered = !!(where && where.length > 0);
+					const sortField =
+						exact && sortBy?.field && !filtered
+							? await serverSortField(exact.query, sortBy, mapper)
+							: undefined;
 					if (
 						exact &&
-						!(sortBy?.field && filtered) &&
+						!(sortBy?.field && (filtered || !sortField)) &&
 						!(exact.hasRange && offset)
 					) {
 						let q = exact.query;
-						if (sortBy?.field) {
+						if (sortField) {
 							q = q.orderBy(
-								mapper.toDb(sortBy.field),
-								sortBy.direction === "desc" ? "desc" : "asc",
+								sortField,
+								sortBy?.direction === "desc" ? "desc" : "asc",
 							);
 						} else if (offset) {
 							q = q.orderBy(FieldPath.documentId());
