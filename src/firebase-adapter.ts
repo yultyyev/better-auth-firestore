@@ -269,6 +269,12 @@ const MAX_DOCUMENT_BYTES = 1_048_576;
 /** What is left of one write's `MAX_DOCUMENT_BYTES` while it is copied. */
 interface CopyBudget {
 	left: number;
+	/**
+	 * Arrays and maps already copied in this write, with what each copy took
+	 * from `left`: a value referenced again is not walked again, and each
+	 * reference still pays for the entries it stores.
+	 */
+	copied: Map<object, { copy: unknown; cost: number }>;
 }
 
 /**
@@ -304,7 +310,24 @@ function storableValue(
 	if (!value || typeof value !== "object") return value;
 	// Too deep, or a cycle: left as it is, for the SDK to reject.
 	if (ancestors.length > MAX_NESTING || ancestors.includes(value)) return value;
-	const path = [...ancestors, value];
+	const copied = budget.copied.get(value);
+	if (copied) {
+		spend(budget, copied.cost);
+		return copied.copy;
+	}
+	const left = budget.left;
+	const copy = copyContainer(value, budget, [...ancestors, value]);
+	if (copy !== value)
+		budget.copied.set(value, { copy, cost: left - budget.left });
+	return copy;
+}
+
+/** `storableValue` of an array or a map; any other object as it is. */
+function copyContainer(
+	value: object,
+	budget: CopyBudget,
+	path: object[],
+): unknown {
 	if (Array.isArray(value)) {
 		const { length } = value;
 		spend(budget, length);
@@ -351,7 +374,7 @@ function normalizeWriteData(
 	const normalizedModel = model.toLowerCase().replace(/s$/, "");
 	const normalized =
 		normalizedModel === "session" ? normalizeSessionWriteData(data) : data;
-	const budget: CopyBudget = { left: MAX_DOCUMENT_BYTES };
+	const budget: CopyBudget = { left: MAX_DOCUMENT_BYTES, copied: new Map() };
 	const result: Record<string, any> = {};
 	for (const [k, v] of Object.entries(normalized))
 		result[k] = storableValue(v, budget);

@@ -251,6 +251,21 @@ describe("`undefined` inside a json value", () => {
 		expect(stored.prefs).toHaveLength(1024);
 		expect(stored.prefs[0]).toEqual({});
 
+		// ...and a shared map is walked once, not once per reference: 1,000
+		// references to a map of 1,000,000 undefined properties return at once.
+		const wide = Object.fromEntries(
+			Array.from({ length: 1_000_000 }, (_, i) => [`p${i}`, undefined]),
+		);
+		const started = Date.now();
+		await adapter.create({
+			model: "user",
+			data: {
+				...userData("wide@example.com"),
+				prefs: { refs: Array.from({ length: 1_000 }, () => wide) },
+			},
+		});
+		expect(Date.now() - started).toBeLessThan(3_000);
+
 		// So is a shared subtree, copied once per reference: 2^20 leaves.
 		let tree: Record<string, unknown> = { leaf: 1 };
 		for (let i = 0; i < 20; i++) tree = { l: tree, r: tree };
