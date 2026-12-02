@@ -257,13 +257,43 @@ function normalizeSessionWriteData(
 	return normalized;
 }
 
+/**
+ * A value as Firestore can store it. The Admin SDK rejects `undefined`
+ * anywhere in a document unless the app set `ignoreUndefinedProperties`, and
+ * a json field reaches the adapter as an object (`supportsJSON`), often with
+ * an optional property left `undefined`. Inside plain objects and arrays,
+ * this stores what `JSON.stringify` keeps, which is what Better Auth itself
+ * stores for an adapter without JSON support: `undefined` properties
+ * dropped, `undefined` array elements as null. Other values (Dates,
+ * Timestamps, Firestore sentinels) are kept as they are.
+ */
+function storableValue(value: unknown): unknown {
+	if (Array.isArray(value))
+		return value.map((v) => (v === undefined ? null : storableValue(v)));
+	if (!value || typeof value !== "object") return value;
+	// The plain objects Firestore stores as maps.
+	const proto = Object.getPrototypeOf(value);
+	if (proto !== Object.prototype && proto !== null) return value;
+	const result: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(value))
+		if (v !== undefined) result[k] = storableValue(v);
+	return result;
+}
+
+/**
+ * Write data as the adapter stores it. A top-level `undefined` stays: it
+ * means "not set", and `buildFirestoreWriteData` skips it.
+ */
 function normalizeWriteData(
 	model: string,
 	data: Record<string, any>,
 ): Record<string, any> {
 	const normalizedModel = model.toLowerCase().replace(/s$/, "");
-	if (normalizedModel !== "session") return data;
-	return normalizeSessionWriteData(data);
+	const normalized =
+		normalizedModel === "session" ? normalizeSessionWriteData(data) : data;
+	const result: Record<string, any> = {};
+	for (const [k, v] of Object.entries(normalized)) result[k] = storableValue(v);
+	return result;
 }
 
 /**

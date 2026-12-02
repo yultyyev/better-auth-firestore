@@ -1,0 +1,170 @@
+import { betterAuth } from "better-auth";
+import type { Firestore } from "firebase-admin/firestore";
+import { firestoreAdapter } from "../src";
+import { initFirestore } from "../src/firestore";
+
+// The Admin SDK rejects `undefined` anywhere in a document ("Cannot use
+// "undefined" as a Firestore value") unless the app set
+// `ignoreUndefinedProperties`. A `json` field reaches the adapter as an
+// object (`supportsJSON: true`), and code that builds one often leaves an
+// optional property `undefined`. The adapter stores what Better Auth itself
+// stores for an adapter without JSON support, `JSON.stringify`'s result:
+// `undefined` properties dropped, `undefined` array elements as null.
+
+const COLLECTIONS = {
+	users: "nu_users",
+	sessions: "nu_sessions",
+	accounts: "nu_accounts",
+	verificationTokens: "nu_verifications",
+};
+
+const at = new Date("2026-01-02T03:04:05.000Z");
+
+/** A json value with `undefined` at every depth, and what it stores as. */
+const prefs = () => ({
+	theme: "dark",
+	font: undefined,
+	tags: ["a", undefined, { b: undefined, c: 1 }],
+	nested: {
+		x: undefined,
+		y: Object.assign(Object.create(null), { z: undefined }),
+	},
+	at,
+});
+const STORED = {
+	theme: "dark",
+	tags: ["a", null, { c: 1 }],
+	nested: { y: {} },
+	at,
+};
+
+describe("`undefined` inside a json value", () => {
+	const db: Firestore = initFirestore({
+		name: "test-nested-undefined",
+		projectId: "test-nested-undefined",
+	});
+
+	const auth = betterAuth({
+		database: firestoreAdapter({ firestore: db, collections: COLLECTIONS }),
+		emailAndPassword: { enabled: true },
+		user: {
+			additionalFields: {
+				prefs: { type: "json", required: false },
+				visits: { type: "number", required: false },
+			},
+		},
+		secret: "test-secret-not-for-prod",
+		baseURL: "http://localhost",
+	});
+
+	afterEach(async () => {
+		for (const name of Object.values(COLLECTIONS))
+			await db.recursiveDelete(db.collection(name));
+	});
+
+	const userData = (email: string) => ({
+		email,
+		name: email,
+		emailVerified: false,
+		createdAt: new Date(),
+		updatedAt: new Date(),
+	});
+
+	/** The stored `prefs`, Timestamps read back as Dates. */
+	const storedPrefs = async (id: string) => {
+		const snap = await db.collection(COLLECTIONS.users).doc(id).get();
+		const value = snap.get("prefs");
+		return value && { ...value, at: value.at?.toDate?.() ?? value.at };
+	};
+
+	it("creates and updates a row whose json value holds `undefined`", async () => {
+		const { adapter } = await auth.$context;
+		const created = await adapter.create<{ id: string; prefs: unknown }>({
+			model: "user",
+			data: { ...userData("create@example.com"), prefs: prefs() },
+		});
+		expect(created.prefs).toEqual(STORED);
+		expect(await storedPrefs(created.id)).toEqual(STORED);
+
+		const byId = [{ field: "id", value: created.id }];
+		await adapter.update({
+			model: "user",
+			where: byId,
+			update: { prefs: { ...prefs(), theme: "light" } },
+		});
+		expect(await storedPrefs(created.id)).toEqual({
+			...STORED,
+			theme: "light",
+		});
+		await expect(
+			adapter.updateMany({
+				model: "user",
+				where: byId,
+				update: { prefs: { ...prefs(), theme: "blue" } },
+			}),
+		).resolves.toBe(1);
+		expect(await storedPrefs(created.id)).toEqual({
+			...STORED,
+			theme: "blue",
+		});
+	});
+
+	it("does the same inside a transaction", async () => {
+		const { adapter } = await auth.$context;
+		const result = await adapter.transaction(async (tx) => {
+			const created = await tx.create<{ id: string; prefs: unknown }>({
+				model: "user",
+				data: { ...userData("tx@example.com"), prefs: prefs() },
+			});
+			const updated = await tx.update<{ prefs: unknown }>({
+				model: "user",
+				where: [{ field: "id", value: created.id }],
+				update: { prefs: { ...prefs(), theme: "light" } },
+			});
+			return { created, updated };
+		});
+		expect(result.updated?.prefs).toEqual({ ...STORED, theme: "light" });
+		expect(await storedPrefs(result.created.id)).toEqual({
+			...STORED,
+			theme: "light",
+		});
+	});
+
+	it("sets a json value holding `undefined` next to an increment", async () => {
+		const { adapter } = await auth.$context;
+		// Required in 1.7; 1.6's adapter doesn't have it.
+		const native = adapter as unknown as {
+			incrementOne?: (args: object) => Promise<{ prefs: unknown } | null>;
+		};
+		if (!native.incrementOne) return;
+		const created = await adapter.create<{ id: string }>({
+			model: "user",
+			data: { ...userData("inc@example.com"), visits: 0 },
+		});
+		const row = await native.incrementOne({
+			model: "user",
+			where: [{ field: "id", value: created.id }],
+			increment: { visits: 1 },
+			set: { prefs: prefs() },
+		});
+		expect(row?.prefs).toEqual(STORED);
+		expect(await storedPrefs(created.id)).toEqual(STORED);
+	});
+
+	it("lets a server-side updateUser call store such a value", async () => {
+		const res = await auth.api.signUpEmail({
+			body: {
+				email: "route@example.com",
+				password: "password-123456",
+				name: "Route",
+			},
+			returnHeaders: true,
+		});
+		const cookie = res.headers.get("set-cookie")?.split(";")[0] ?? "";
+		await auth.api.updateUser({
+			body: { prefs: prefs() } as Record<string, unknown>,
+			headers: new Headers({ cookie }),
+		});
+		expect(await storedPrefs(res.response.user.id)).toEqual(STORED);
+	});
+});
