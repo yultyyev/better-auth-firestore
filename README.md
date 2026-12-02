@@ -617,6 +617,17 @@ console.log(url); // Open this URL to create the index
 
 Note that Firestore emulators do **not** enforce composite indexes, so index failures only reproduce against a real Firestore instance.
 
+### Error: `10 ABORTED: Aborted due to cross-transaction contention` on rate-limited routes
+
+**Symptom:** With `rateLimit.storage: "database"`, some requests fail after about 13 seconds with `10 ABORTED: Aborted due to cross-transaction contention` (the emulator says `Transaction lock timeout`) when many requests arrive at once for one rate-limit key.
+
+**Cause:** Better Auth's database rate limiter keeps one document per key (the client's IP and the path) and updates it in a transaction on every request. Firestore runs the transactions on one document one at a time ([data contention](https://firebase.google.com/docs/firestore/transaction-data-contention)), so a burst on one key waits in line, and the requests that wait too long are aborted. They fail closed: no request gets past the limit, and the count stays right. Measured from a laptop against a production database, one key handled about 3–4 requests a second. A server near the database should handle more, since each transaction makes several round trips. This is a property of a single Firestore document, not something the adapter can lift.
+
+**Fix:**
+
+- Set `advanced.ipAddress.ipAddressHeaders` to the header your proxy puts the client's IP in. Without it, clients behind a proxy can all share one key, and one document.
+- If traffic on one key comes in bursts, keep rate limits in `secondaryStorage` (Redis, Upstash) with `rateLimit.storage: "secondary-storage"`, or in memory with `"memory"` (per server instance).
+
 ### Error: `Adapter "firestore" must implement incrementOne for atomic guarded counter updates`
 
 **Symptom:** After upgrading to Better Auth 1.7, rate-limited routes, organization invitations / team seats, device authorization, or two-factor verification throw this error.
