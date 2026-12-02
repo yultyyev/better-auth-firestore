@@ -306,10 +306,11 @@ function storableValue(
 	if (ancestors.length > MAX_NESTING || ancestors.includes(value)) return value;
 	const path = [...ancestors, value];
 	if (Array.isArray(value)) {
-		spend(budget, value.length);
+		const { length } = value;
+		spend(budget, length);
 		// Every index, holes included, as `JSON.stringify` reads them.
 		const result: unknown[] = [];
-		for (let i = 0; i < value.length; i++) {
+		for (let i = 0; i < length; i++) {
 			const v = value[i];
 			result.push(v === undefined ? null : storableValue(v, budget, path));
 		}
@@ -325,14 +326,15 @@ function storableValue(
 		value.constructor?.name !== "Object"
 	)
 		return value;
-	const entries = Object.entries(value);
-	spend(budget, entries.length);
 	const result: Record<string, unknown> = {};
-	for (const [k, v] of entries) {
+	for (const k in value) {
+		if (!Object.hasOwn(value, k)) continue;
+		const v = (value as Record<string, unknown>)[k];
 		// The SDK copies keys by assignment, which turns an own `__proto__`
 		// key into a prototype: Firestore never stores it, and neither does
 		// this copy.
 		if (v === undefined || k === "__proto__") continue;
+		spend(budget, 1);
 		result[k] = storableValue(v, budget, path);
 	}
 	return result;

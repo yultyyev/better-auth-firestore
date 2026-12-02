@@ -236,6 +236,21 @@ describe("`undefined` inside a json value", () => {
 			}),
 		).rejects.toThrow(/can't fit in a Firestore document/);
 
+		// Dropped properties cost nothing: 1,024 references to a map whose
+		// 1,024 properties are all undefined store 1,024 empty maps.
+		const empty = Object.fromEntries(
+			Array.from({ length: 1024 }, (_, i) => [`p${i}`, undefined]),
+		);
+		const stored = await adapter.create<{ id: string; prefs: unknown[] }>({
+			model: "user",
+			data: {
+				...userData("empty@example.com"),
+				prefs: Array.from({ length: 1024 }, () => empty),
+			},
+		});
+		expect(stored.prefs).toHaveLength(1024);
+		expect(stored.prefs[0]).toEqual({});
+
 		// So is a shared subtree, copied once per reference: 2^20 leaves.
 		let tree: Record<string, unknown> = { leaf: 1 };
 		for (let i = 0; i < 20; i++) tree = { l: tree, r: tree };
