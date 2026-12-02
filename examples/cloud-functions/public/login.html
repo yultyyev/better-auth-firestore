@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sign in</title>
+<h1>Sign in</h1>
+<form id="form" method="post">
+  <p><input name="name" placeholder="Name (sign-up only)"></p>
+  <p><input name="email" type="email" placeholder="Email" required></p>
+  <p><input name="password" type="password" placeholder="Password (8+ characters)" required></p>
+  <p>
+    <button value="sign-up">Sign up</button>
+    <button value="sign-in">Sign in</button>
+  </p>
+  <p id="error" style="color: crimson"></p>
+</form>
+<script>
+// Same origin as the Hosting rewrite to /api/**, so the __session cookie just works.
+document.getElementById("form").onsubmit = async (event) => {
+  event.preventDefault();
+  const form = Object.fromEntries(new FormData(event.target));
+  const path = event.submitter.value === "sign-up" ? "sign-up/email" : "sign-in/email";
+  const res = await fetch(`/api/auth/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...form, name: form.name || form.email }),
+  });
+  if (res.ok) location.href = "/protected";
+  else document.getElementById("error").textContent = (await res.json()).message ?? res.statusText;
+};
+</script>

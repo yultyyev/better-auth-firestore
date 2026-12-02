@@ -160,7 +160,8 @@ pnpm test
 # Run tests in watch mode (if supported)
 pnpm test --watch
 
-# Run an example app (examples/<name>) on your build against the Firestore emulator (needs Docker)
+# Run an example app (examples/<name>) on your build against the Firestore emulator (needs Docker);
+# examples/cloud-functions runs on the Functions and Hosting emulators too
 pnpm build && pnpm test:example <name>
 ```
 
