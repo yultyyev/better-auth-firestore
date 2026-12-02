@@ -11,7 +11,7 @@
 - **Coming from Auth.js / NextAuth:** a drop-in replacement for the Auth.js Firebase adapter, with the same collection names and field shapes, so existing Firestore data needs no migration.
 - **Install:** `pnpm add better-auth-firestore firebase-admin better-auth`
 - **Docs:** [Quickstart](#quick-start) • [Options](#options) • [Better Auth 1.7 upgrade](#upgrading-to-better-auth-17) • [Migration](#migration-from-authjsnextauth) • [Emulator](#using-the-firestore-emulator)
-- **Example:** See [`/examples/minimal`](./examples/minimal) for a complete Next.js App Router example
+- **Example:** See [`/examples/nextjs`](./examples/nextjs) for a complete Next.js App Router example
 - **AI skill:** [`firestore-better-auth` on skills.sh](https://skills.sh/yultyyev/better-auth-firestore/firestore-better-auth) for Cursor, Claude Code, Codex & 70+ agents — `npx skills add yultyyev/better-auth-firestore` • [llms.txt](./llms.txt)
 
 > *"Use Firestore as the database for my Better Auth app."*
