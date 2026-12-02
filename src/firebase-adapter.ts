@@ -260,6 +260,9 @@ function normalizeSessionWriteData(
 /** How deep the Admin SDK lets maps and arrays nest (its `MAX_DEPTH`). */
 const MAX_NESTING = 20;
 
+/** A document holds at most 1 MiB, so no stored array is longer. */
+const MAX_DOCUMENT_BYTES = 1_048_576;
+
 /**
  * A value as Firestore can store it. The Admin SDK rejects `undefined`
  * anywhere in a document unless the app set `ignoreUndefinedProperties`, and
@@ -270,19 +273,22 @@ const MAX_NESTING = 20;
  * dropped, `undefined` array elements as null. Other values (Dates,
  * Timestamps, Firestore sentinels) are kept as they are.
  */
-function storableValue(value: unknown, depth = 0): unknown {
-	// Too deep, or a cycle: left as it is, for the SDK to reject.
-	if (depth > MAX_NESTING) return value;
+function storableValue(value: unknown, ancestors: object[] = []): unknown {
+	if (!value || typeof value !== "object") return value;
+	// Too deep, a cycle, or an array no document can hold: left as it is,
+	// for the SDK to reject.
+	if (ancestors.length > MAX_NESTING || ancestors.includes(value)) return value;
+	const path = [...ancestors, value];
 	if (Array.isArray(value)) {
+		if (value.length > MAX_DOCUMENT_BYTES) return value;
 		// Every index, holes included, as `JSON.stringify` reads them.
 		const result: unknown[] = [];
 		for (let i = 0; i < value.length; i++) {
 			const v = value[i];
-			result.push(v === undefined ? null : storableValue(v, depth + 1));
+			result.push(v === undefined ? null : storableValue(v, path));
 		}
 		return result;
 	}
-	if (!value || typeof value !== "object") return value;
 	// The plain objects Firestore stores as maps (its own `isPlainObject`),
 	// including ones made in another realm.
 	const proto = Object.getPrototypeOf(value);
@@ -298,7 +304,7 @@ function storableValue(value: unknown, depth = 0): unknown {
 		// key into a prototype: Firestore never stores it, and neither does
 		// this copy.
 		if (v === undefined || k === "__proto__") continue;
-		result[k] = storableValue(v, depth + 1);
+		result[k] = storableValue(v, path);
 	}
 	return result;
 }

@@ -188,7 +188,7 @@ describe("`undefined` inside a json value", () => {
 		expect(Object.keys(stored.parsed)).toEqual(["a"]);
 	});
 
-	it("leaves a cycle to Firestore's own depth check", async () => {
+	it("leaves a cycle to Firestore's own validation", async () => {
 		const { adapter } = await auth.$context;
 		const cyclic: Record<string, unknown> = { a: 1, b: undefined };
 		cyclic.self = cyclic;
@@ -197,7 +197,31 @@ describe("`undefined` inside a json value", () => {
 				model: "user",
 				data: { ...userData("cycle@example.com"), prefs: cyclic },
 			}),
-		).rejects.toThrow(/deeper than 20 levels or contains a cycle/);
+		).rejects.toThrow(/is not a valid Firestore document/);
+
+		// Branches back to the same ancestor are not copied 3^20 times.
+		const branching: Record<string, unknown> = {};
+		branching.a = branching;
+		branching.b = branching;
+		branching.c = branching;
+		await expect(
+			adapter.create({
+				model: "user",
+				data: { ...userData("branch@example.com"), prefs: branching },
+			}),
+		).rejects.toThrow(/is not a valid Firestore document/);
+	});
+
+	it("leaves an array longer than a document to the SDK", async () => {
+		const { adapter } = await auth.$context;
+		const huge: unknown[] = [1];
+		huge.length = 2_000_000;
+		await expect(
+			adapter.create({
+				model: "user",
+				data: { ...userData("huge@example.com"), prefs: { huge } },
+			}),
+		).rejects.toThrow(/Cannot use "undefined" as a Firestore value/);
 	});
 
 	it("lets a server-side updateUser call store such a value", async () => {
