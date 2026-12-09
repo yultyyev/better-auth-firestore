@@ -66,6 +66,8 @@
     "next-auth",
     "nextjs",
     "nestjs",
+    "expo",
+    "react-native",
     "oauth",
     "session",
     "typescript"
