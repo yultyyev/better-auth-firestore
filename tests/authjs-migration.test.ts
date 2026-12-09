@@ -38,29 +38,19 @@ async function clearAll(firestore: Firestore) {
 	}
 }
 
-// The emailVerified cleanup from docs/migrating-from-authjs.md, with the
-// collection names as parameters.
-async function normalizeEmailVerified(
-	firestore: Firestore,
-	collections: { users: string; accounts: string },
-	verifyingProviders: Set<string>,
-) {
-	const accounts = await firestore.collection(collections.accounts).get();
-	const verifiedByProvider = new Set(
-		accounts.docs
-			.filter((account) => verifyingProviders.has(account.get("provider")))
-			.map((account) => account.get("userId")),
-	);
-	const users = await firestore.collection(collections.users).get();
+// The emailVerified cleanup from docs/migrating-from-authjs.md.
+async function normalizeEmailVerified(firestore: Firestore, users: string) {
+	const snapshot = await firestore.collection(users).get();
 	const writer = firestore.bulkWriter();
-	for (const user of users.docs) {
-		const emailVerified = user.get("emailVerified");
-		if (typeof emailVerified === "boolean") continue;
-		writer.update(user.ref, {
-			emailVerified: emailVerified != null || verifiedByProvider.has(user.id),
-		});
-	}
+	const updates = snapshot.docs
+		.filter((user) => typeof user.get("emailVerified") !== "boolean")
+		.map((user) =>
+			writer.update(user.ref, {
+				emailVerified: user.get("emailVerified") != null,
+			}),
+		);
 	await writer.close();
+	await Promise.all(updates);
 }
 
 // What @auth/firebase-adapter writes (packages/adapter-firebase/src/index.ts):
@@ -160,13 +150,14 @@ describe("Auth.js Firebase adapter documents", () => {
 	});
 
 	it("get a boolean emailVerified from the documented cleanup", async () => {
-		await normalizeEmailVerified(db, COLLECTIONS, new Set(["google"]));
+		await normalizeEmailVerified(db, COLLECTIONS.users);
 		const { internalAdapter } = await authWith(AUTHJS_FIELDS).$context;
 		const verified = async (id: string) =>
 			(await internalAdapter.findUserById(id))?.emailVerified;
-		// Verified by email in Auth.js; verified by Google; neither.
+		// Verified by email in Auth.js; an OAuth sign-up (a linked provider is
+		// no proof the stored address was verified); never verified.
 		expect(await verified("u1")).toBe(true);
-		expect(await verified("u2")).toBe(true);
+		expect(await verified("u2")).toBe(false);
 		expect(await verified("u3")).toBe(false);
 	});
 

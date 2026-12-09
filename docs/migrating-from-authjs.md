@@ -50,48 +50,32 @@ export const auth = betterAuth({
 });
 ```
 
-Better Auth then reads the existing documents and writes new ones under the same names, so each collection keeps one shape. [`tests/authjs-migration.test.ts`](../tests/authjs-migration.test.ts) checks the mapping, the snake_case case and the cleanup below against the Firestore emulator, with documents in the shape Auth.js writes.
+Better Auth then reads the existing documents and writes new ones under the same names, so each collection keeps one shape. [`tests/authjs-migration.test.ts`](../tests/authjs-migration.test.ts) checks the mapping, snake_case and the cleanup below against the Firestore emulator, with documents in the shape Auth.js writes.
 
-The mapping renames fields, not the values in them. Better Auth finds an account only if its `provider` is Better Auth's id for that provider. Most are the same (`google`, `github`, `apple`, `discord`), but not all: Auth.js's `microsoft-entra-id` is Better Auth's `microsoft`, for example. Change `provider` in those documents before you switch.
+The mapping renames fields, not the values in them. Better Auth finds an account only if `provider` and `providerAccountId` hold what its own provider returns, and that isn't true of every provider. For Microsoft Entra ID, for example, Auth.js stored `microsoft-entra-id` and the token's `sub`, while Better Auth's `microsoft` provider uses the `oid` claim. Check each provider you use: where they differ, users can't reach their existing account through that provider until both values are rewritten or the account is linked again.
 
 ## 3. Make `emailVerified` a boolean
 
-Auth.js stored a date in `emailVerified` for a user who signed in by email, and `null` for one who signed up with an OAuth provider. Better Auth expects `true` or `false`, and it acts on the difference:
-
-- changing a user's email checks for `true`, so a date counts as unverified;
-- its magic-link and email-OTP sign-in delete all OAuth account links of a user whose email isn't verified, the first time that user signs in by email.
-
-Better Auth would have stored `true` for an OAuth sign-up whose provider verified the email. Run this once before switching to do the same, with the providers your app trusts to verify email addresses (with snake_case, the fields are `user_id` and `email_verified`):
+Auth.js stored a date in `emailVerified` for a user who signed in by email, and `null` for one who signed up with an OAuth provider. Better Auth expects `true` or `false`: changing a user's email, for example, checks for `true`, so a date counts as unverified. Run this once, after Auth.js stops serving requests and before Better Auth starts, with the Firestore instance and collection names you pass to the adapter (with snake_case, the field is `email_verified`):
 
 ```ts
-import { getFirestore } from "firebase-admin/firestore";
-
-const firestore = getFirestore();
-// Providers that verify an email address before they return it.
-const verifyingProviders = new Set(["google", "apple"]);
-
-const accounts = await firestore.collection("accounts").get();
-const verifiedByProvider = new Set(
-  accounts.docs
-    .filter((account) => verifyingProviders.has(account.get("provider")))
-    .map((account) => account.get("userId")),
-);
 const users = await firestore.collection("users").get();
 const writer = firestore.bulkWriter();
-for (const user of users.docs) {
-  const emailVerified = user.get("emailVerified");
-  if (typeof emailVerified === "boolean") continue;
-  writer.update(user.ref, {
-    emailVerified: emailVerified != null || verifiedByProvider.has(user.id),
-  });
-}
+const updates = users.docs
+  .filter((user) => typeof user.get("emailVerified") !== "boolean")
+  .map((user) =>
+    writer.update(user.ref, { emailVerified: user.get("emailVerified") != null }),
+  );
 await writer.close();
+await Promise.all(updates); // rejects if any update failed
 ```
+
+A user who signed up with OAuth gets `false`. Better Auth sets it to `true` the next time that user signs in with a provider that reports the same email as verified. Until then, Better Auth's magic-link and email-OTP sign-in delete all of the user's OAuth account links the first time they sign in by email, its protection against accounts registered with someone else's address.
 
 ## 4. What doesn't carry over
 
 - **Sessions.** Better Auth signs its own session cookie, so Auth.js session cookies don't work: every user signs in once after the switch. With the mapping, the old session documents still show in a user's session list (`listSessions`) until they expire, so delete them when you switch.
 - **Pending email sign-in links.** Auth.js keeps them in `verificationTokens` as `identifier`, `token` and `expires`; Better Auth's verification documents use `identifier`, `value` and `expiresAt`. A link sent before the switch stops working, so the user requests a new one.
 - **`createdAt` and `updatedAt`.** Auth.js didn't store them, so older users have neither until Better Auth updates their document. A list sorted by `createdAt` puts those users first.
-- **Token expiry.** Auth.js's `expires_at` (seconds) isn't mapped: Better Auth keeps its own `accessTokenExpiresAt` date, set the next time the user signs in with that provider.
+- **Token expiry.** Auth.js's `expires_at` (seconds) isn't mapped, so until a user signs in with that provider again, Better Auth's `getAccessToken` can't tell the stored access token has expired and doesn't refresh it. If your app calls provider APIs with stored tokens, set `accessTokenExpiresAt` to `new Date(expires_at * 1000)` on those accounts, or have users sign in with the provider again.
 - **Scopes.** Auth.js stored `scope` as the provider returned it, usually separated by spaces. Better Auth separates scopes with commas, so `listAccounts` and `getAccessToken` report a space-separated `scope` as one scope. If your app reads them, replace the spaces with commas.

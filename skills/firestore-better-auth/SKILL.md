@@ -183,7 +183,7 @@ export const auth = betterAuth({
 });
 ```
 
-The data stays where it is. Before switching, make `emailVerified` a boolean: Auth.js stored a date or `null`, and Better Auth's magic-link and email-OTP sign-in delete the OAuth links of a user whose email isn't verified. Use Better Auth 1.6 or 1.7.3+, and check that each account's `provider` is Better Auth's provider id (Auth.js's `microsoft-entra-id` is Better Auth's `microsoft`). Every user signs in once after the switch (Auth.js session cookies don't carry over), so delete the old session documents. Details: [Migrating from Auth.js](https://github.com/yultyyev/better-auth-firestore/blob/main/docs/migrating-from-authjs.md).
+The data stays where it is. Before switching, make `emailVerified` a boolean: Auth.js stored a date or `null`, and Better Auth's magic-link and email-OTP sign-in delete the OAuth links of a user whose email isn't verified. Use Better Auth 1.6 or 1.7.3+, and check that each provider's stored `provider` and `providerAccountId` are what Better Auth's provider returns (they differ for Microsoft Entra ID). Every user signs in once after the switch (Auth.js session cookies don't carry over), so delete the old session documents. Details: [Migrating from Auth.js](https://github.com/yultyyev/better-auth-firestore/blob/main/docs/migrating-from-authjs.md).
 
 ---
 
