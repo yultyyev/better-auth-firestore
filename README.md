@@ -9,9 +9,8 @@
 **Use Firestore as the database for [Better Auth](https://www.better-auth.com).** `better-auth-firestore` is a Better Auth database adapter that stores users, sessions, accounts and verification tokens in your Firebase project's Firestore through the Firebase Admin SDK, so a Firebase app can add Better Auth without running a second database such as Postgres, MySQL or MongoDB.
 
 - **Sign in with Firebase Authentication too:** pair it with [`better-auth-firebase-auth`](https://github.com/yultyyev/better-auth-firebase-auth) for phone (SMS) OTP, Google and email/password sign-in through Firebase. This package stores the data; that one signs users in. See [Use with Firebase Authentication](#use-with-firebase-authentication).
-- **Coming from Auth.js / NextAuth:** a drop-in replacement for the Auth.js Firebase adapter, with the same collection names and field shapes, so existing Firestore data needs no migration.
 - **Install:** `pnpm add better-auth-firestore firebase-admin better-auth`
-- **Docs:** [Quickstart](#quick-start) • [Options](#options) • [Better Auth 1.7 upgrade](#upgrading-to-better-auth-17) • [Migration](#migration-from-authjsnextauth) • [Emulator](#using-the-firestore-emulator)
+- **Docs:** [Quickstart](#quick-start) • [Options](#options) • [Better Auth 1.7 upgrade](#upgrading-to-better-auth-17) • [Migrating from Auth.js](./docs/migrating-from-authjs.md) • [Emulator](#using-the-firestore-emulator)
 - **Examples:** [`/examples/nextjs`](./examples/nextjs) is a complete Next.js App Router app; [`/examples/cloud-functions`](./examples/cloud-functions) runs Better Auth on Express in a Firebase Cloud Function behind Firebase Hosting
 - **AI skill:** [`firestore-better-auth` on skills.sh](https://skills.sh/yultyyev/better-auth-firestore/firestore-better-auth) for Cursor, Claude Code, Codex & 70+ agents — `npx skills add yultyyev/better-auth-firestore` • [llms.txt](./llms.txt)
 
@@ -271,14 +270,14 @@ Every version above is exercised in CI (typecheck + build). TypeScript is an
 
 ## Collections & Data Shape
 
-The adapter maintains the same data shape as Auth.js/NextAuth for seamless migration:
+Each Better Auth model is a collection, and documents use Better Auth's [field names](https://www.better-auth.com/docs/concepts/database):
 
 | Collection | Typical fields |
 |---|---|
-| `users` | `id`, `email`, `name`, `image`, `createdAt`, `updatedAt` |
-| `accounts` | `provider`, `providerAccountId`, `userId`, `access_token`, `refresh_token` |
-| `sessions` | `sessionToken`, `userId`, `expires` |
-| `verificationTokens` | `identifier`, `token`, `expires` |
+| `users` | `id`, `name`, `email`, `emailVerified`, `image`, `createdAt`, `updatedAt` |
+| `accounts` | `userId`, `providerId`, `accountId`, `accessToken`, `refreshToken`, `idToken`, `scope` |
+| `sessions` | `userId`, `token`, `expiresAt`, `ipAddress`, `userAgent` |
+| `verificationTokens` | `identifier`, `value`, `expiresAt` |
 
 > **Defaults:** Collections default to `users`, `sessions`, `accounts`, `verification_tokens` (snake_case) / `verificationTokens` (default). See [Options](#options) to customize collection names.
 >
@@ -302,17 +301,6 @@ service cloud.firestore {
   }
 }
 ```
-
-## Better Auth Firestore adapter vs Auth.js Firebase adapter
-
-| | `better-auth-firestore` | `@auth/firebase-adapter` (Auth.js) |
-|---|---|---|
-| **Framework** | Better Auth | Auth.js (NextAuth) |
-| **Status** | Active; CI tests Better Auth 1.6 and 1.7 | Maintained by the Better Auth team, which recommends Better Auth for new projects ([announcement](https://www.better-auth.com/blog/authjs-joins-better-auth)) |
-| **Storage** | Firestore through the Firebase Admin SDK | Firestore through the Firebase Admin SDK |
-| **Default collections** | `users`, `sessions`, `accounts`, `verificationTokens` | `users`, `sessions`, `accounts`, `verificationTokens` |
-
-This adapter is the Better Auth-native solution for Firestore users, recommended for new projects.
 
 ## Migration from Scoped Package
 
@@ -369,42 +357,7 @@ Run the backfill (dry run, then real) before your first deploy on Better Auth 1.
 
 ## Migration from Auth.js/NextAuth
 
-> **For complete migration steps**, see the [Better Auth NextAuth Migration Guide](https://www.better-auth.com/docs/guides/next-auth-migration-guide), which covers route handlers, client setup, and server-side session handling.
-
-### Adapter-Specific Migration
-
-This adapter uses the same default collection names and field names as Auth.js Firebase adapter, making it a **drop-in replacement** for the database adapter portion of your migration:
-
-- **Collection names:** `users`, `sessions`, `accounts`, `verificationTokens` (same as Auth.js)
-- **Field names:** `sessionToken`, `userId`, `providerAccountId`, etc. (same as Auth.js)
-- **Data shape:** Identical, so no data migration scripts needed
-
-Simply replace your Auth.js Firebase adapter with this one:
-
-```ts
-// Before (Auth.js)
-import { FirestoreAdapter } from "@auth/firebase-adapter";
-
-// After (Better Auth)
-import { firestoreAdapter } from "better-auth-firestore";
-
-// Same Firestore instance, same collections, same data shape
-export const auth = betterAuth({
-  database: firestoreAdapter({ firestore }),
-});
-```
-
-If you were using custom collection names with Auth.js, you can override them:
-
-```ts
-firestoreAdapter({
-	firestore,
-	collections: {
-		accounts: "authjs_accounts", // or whatever custom names you were using
-		// ... other overrides
-	},
-});
-```
+Better Auth can keep using the Firestore data that Auth.js's Firebase adapter (`@auth/firebase-adapter`) wrote, where it is. The collection names match, and a field mapping in your Better Auth config covers the field names that differ. Users sign in once after the switch. See [Migrating from Auth.js](./docs/migrating-from-authjs.md).
 
 ## Recipes
 
@@ -414,18 +367,6 @@ firestoreAdapter({
 firestoreAdapter({
   firestore,
   namingStrategy: "snake_case",
-});
-```
-
-### Keep Auth.js collection names (no data migration)
-
-```ts
-firestoreAdapter({
-  firestore,
-  collections: {
-    accounts: "accounts", // or your custom collection names
-    // ... other overrides
-  },
 });
 ```
 
@@ -657,7 +598,7 @@ Yes. Better Auth ships no Firestore adapter of its own; `better-auth-firestore` 
 
 ### Auth.js `@auth/firebase-adapter` or Better Auth with Firestore?
 
-Both keep users, accounts, sessions and verification tokens in your own Firestore through the Firebase Admin SDK, under the same default collection names. Auth.js is now maintained by the Better Auth team, which [recommends Better Auth for new projects](https://www.better-auth.com/blog/authjs-joins-better-auth) and keeps addressing Auth.js security patches. Better Auth adds its plugins, such as organizations, two-factor authentication and passkeys. To move an existing Auth.js project, see [Migration from Auth.js/NextAuth](#migration-from-authjsnextauth).
+Both keep users, accounts, sessions and verification tokens in your own Firestore through the Firebase Admin SDK, under the same default collection names. Auth.js is now maintained by the Better Auth team, which [recommends Better Auth for new projects](https://www.better-auth.com/blog/authjs-joins-better-auth) and keeps addressing Auth.js security patches. Better Auth adds its plugins, such as organizations, two-factor authentication and passkeys. To move an existing Auth.js project, see [Migrating from Auth.js](./docs/migrating-from-authjs.md).
 
 ### Can I use Better Auth with Firebase?
 
@@ -669,7 +610,7 @@ No. Every Better Auth model, including plugin models such as `rateLimit`, is sto
 
 ### Can I migrate from Auth.js / NextAuth without changing existing Firestore data?
 
-Yes. `better-auth-firestore` is designed as a drop-in replacement for the Auth.js Firebase adapter with matching collection names and field shapes by default, so most projects do not need a Firestore data migration. See [Migration from Auth.js/NextAuth](#migration-from-authjsnextauth) for the adapter-specific details. The [AI Assistant Skill](#ai-assistant-skill) includes a migration guide for Cursor, Claude Code, and other agents.
+Yes. The collection names already match, and mapping Better Auth's account and session field names to Auth.js's (`providerAccountId`, `provider`, `sessionToken`, …) lets Better Auth read the existing documents. Users sign in once after the switch. See [Migrating from Auth.js](./docs/migrating-from-authjs.md). The [AI Assistant Skill](#ai-assistant-skill) includes a migration guide for Cursor, Claude Code, and other agents.
 
 ### What's the difference between `better-auth-firestore` and `better-auth-firebase-auth`?
 

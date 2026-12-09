@@ -157,7 +157,7 @@ privateKey: process.env.FIREBASE_PRIVATE_KEY!.replace(/\\n/g, "\n")
 
 ## Migration from Auth.js / NextAuth Firebase adapter
 
-`better-auth-firestore` uses the same collection names and field shapes as the Auth.js Firebase adapter by default — it is a drop-in replacement.
+The collection names match the Auth.js Firebase adapter's (`users`, `sessions`, `accounts`, `verificationTokens`), but some field names don't. Map them, or Better Auth finds no account for a returning user:
 
 ```ts
 // Before (Auth.js)
@@ -168,10 +168,22 @@ import { firestoreAdapter } from "better-auth-firestore";
 
 export const auth = betterAuth({
   database: firestoreAdapter({ firestore }),
+  account: {
+    fields: {
+      accountId: "providerAccountId",
+      providerId: "provider",
+      accessToken: "access_token",
+      refreshToken: "refresh_token",
+      idToken: "id_token",
+    },
+  },
+  session: {
+    fields: { token: "sessionToken", expiresAt: "expires" },
+  },
 });
 ```
 
-No Firestore data migration needed. Same `users`, `sessions`, `accounts`, and `verificationTokens` collections.
+The data stays where it is. Every user signs in once after the switch (Auth.js session cookies don't carry over), so delete the old session documents. Details: [Migrating from Auth.js](https://github.com/yultyyev/better-auth-firestore/blob/main/docs/migrating-from-authjs.md).
 
 ---
 
