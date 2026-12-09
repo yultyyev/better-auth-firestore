@@ -548,11 +548,11 @@ function newDocumentRef(
 // contention get a fresh buffer each pass.
 //
 // Reads overlay the buffer (see `txMatches` in the transaction adapter):
-// staged creates are matched in memory with `matchesWhere`, documents read
-// from Firestore are replaced by their staged state and re-checked, and
-// staged deletes hide them. A staged update that makes a document match a
-// where clause its stored fields do not satisfy is not found — better-auth
-// never reads a row back by a field it changed in the same transaction.
+// staged creates and updates are matched in memory with `matchesWhere`,
+// documents read from Firestore are replaced by their staged state and
+// re-checked, and staged deletes hide them. Firestore filters on the stored
+// fields, so a staged update that moves a document into a where clause is
+// found only by the in-memory match.
 
 interface TxBufferWriteEntry {
 	op: "create" | "update";
@@ -638,15 +638,17 @@ class TxBuffer {
 		return entry;
 	}
 
-	/** Buffered creates for `model` whose appData satisfies `where`. */
-	createsMatching(
+	/** Buffered creates and updates for `model` whose appData satisfies `where`. */
+	writesMatching(
 		model: string,
 		where: WhereCondition[] | undefined,
 	): TxBufferWriteEntry[] {
 		const entries: TxBufferWriteEntry[] = [];
 		for (const entry of this.byPath.values()) {
-			if (entry.op !== "create" || entry.model !== model) continue;
-			if (matchesWhere(entry.appData, where)) entries.push(entry);
+			if (entry.op === "delete" || entry.model !== model) continue;
+			// `id` is the document's, whatever a staged write put in the row.
+			if (matchesWhere({ ...entry.appData, id: entry.ref.id }, where))
+				entries.push(entry);
 		}
 		return entries;
 	}
@@ -1510,25 +1512,41 @@ export const firestoreAdapter: (
 		/**
 		 * Rows that satisfy `where` in this transaction: staged creates first
 		 * (Firestore can't see them until the flush), then Firestore documents
-		 * with their staged writes applied and staged deletes left out.
+		 * with their staged writes applied and staged deletes left out, then
+		 * staged updates Firestore didn't return (it filters an updated
+		 * document by its stored fields). A document Firestore does return
+		 * keeps its place, so paging stays stable.
 		 */
 		const txMatches = async (
 			model: string,
 			where: WhereCondition[] | undefined,
 			limit?: number,
 		): Promise<Match[]> => {
-			const matches: Match[] = buffer
-				.createsMatching(model, where)
-				.map((entry) => ({ ref: entry.ref, row: { ...entry.appData } }));
+			// `id` is the document's, whatever a staged write put in the row.
+			const toMatch = (entry: TxBufferWriteEntry): Match => ({
+				ref: entry.ref,
+				row: { ...entry.appData, id: entry.ref.id },
+			});
+			const matches = buffer
+				.writesMatching(model, where)
+				.filter((e) => e.op === "create")
+				.map(toMatch);
 			if (limit !== undefined && matches.length >= limit)
 				return matches.slice(0, limit);
-			const staged = new Set(matches.map((m) => m.ref.path));
+			const seen = new Set(matches.map((m) => m.ref.path));
 			const col = getCollectionRef(db, model, collections);
 			for (const match of await readMatches(reader, col, where, mapper, {
 				limit,
 				overlay,
 			})) {
-				if (!staged.has(match.ref.path)) matches.push(match);
+				if (seen.has(match.ref.path)) continue;
+				seen.add(match.ref.path);
+				matches.push(match);
+			}
+			// Matched after the read, so a write staged meanwhile counts.
+			for (const entry of buffer.writesMatching(model, where)) {
+				if (entry.op === "update" && !seen.has(entry.ref.path))
+					matches.push(toMatch(entry));
 			}
 			return limit === undefined ? matches : matches.slice(0, limit);
 		};
