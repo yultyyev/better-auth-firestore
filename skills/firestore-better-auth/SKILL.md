@@ -7,7 +7,9 @@ description: >-
   without a SQL database (Postgres, MySQL), storing Better Auth users,
   sessions, accounts, and verification tokens in Firestore, using Better Auth
   together with Firebase Authentication (pair with better-auth-firebase-auth
-  for phone OTP, Google, and email/password sign-in), migrating from the
+  for phone OTP, Google, and email/password sign-in), looking for a Firebase
+  adapter for Better Auth, choosing between Auth.js's @auth/firebase-adapter
+  and Better Auth for a Firestore app, migrating from the
   Auth.js/NextAuth Firebase adapter to Better Auth, setting up Better Auth
   with a Firebase/Firestore backend in Next.js, NestJS, Node.js, or Firebase
   Cloud Functions (Express behind Firebase Hosting) or as the server for an
@@ -155,7 +157,7 @@ privateKey: process.env.FIREBASE_PRIVATE_KEY!.replace(/\\n/g, "\n")
 
 ## Migration from Auth.js / NextAuth Firebase adapter
 
-`better-auth-firestore` uses the same collection names and field shapes as the Auth.js Firebase adapter by default — it is a drop-in replacement.
+The collection names match the Auth.js Firebase adapter's (`users`, `sessions`, `accounts`, `verificationTokens`), but some field names don't. Map them, or Better Auth finds no account for a returning user:
 
 ```ts
 // Before (Auth.js)
@@ -166,10 +168,22 @@ import { firestoreAdapter } from "better-auth-firestore";
 
 export const auth = betterAuth({
   database: firestoreAdapter({ firestore }),
+  account: {
+    fields: {
+      accountId: "providerAccountId",
+      providerId: "provider",
+      accessToken: "access_token",
+      refreshToken: "refresh_token",
+      idToken: "id_token",
+    },
+  },
+  session: {
+    fields: { token: "sessionToken", expiresAt: "expires" },
+  },
 });
 ```
 
-No Firestore data migration needed. Same `users`, `sessions`, `accounts`, and `verificationTokens` collections.
+The data stays where it is. Before switching, make `emailVerified` a boolean: Auth.js stored a date or `null`, and Better Auth's magic-link and email-OTP sign-in delete the OAuth links of a user whose email isn't verified. Use Better Auth 1.6 or 1.7.3+, and check that each provider's stored `provider` and `providerAccountId` are what Better Auth's provider returns (they differ for Microsoft Entra ID). Every user signs in once after the switch (Auth.js session cookies don't carry over), so delete the old session documents. Details: [Migrating from Auth.js](https://github.com/yultyyev/better-auth-firestore/blob/main/docs/migrating-from-authjs.md).
 
 ---
 
