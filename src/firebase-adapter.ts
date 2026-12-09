@@ -1276,9 +1276,15 @@ function sortRows(
 ): Record<string, any>[] {
 	if (!sortBy?.field) return rows;
 	const dir = sortBy.direction === "desc" ? -1 : 1;
+	// As in `matchesCondition`: a row read from Firestore carries canonical
+	// field names, a row staged in a transaction the mapped ones.
+	const { field } = sortBy;
+	const canonical = canonicalizeFieldName(field);
+	const read = (row: Record<string, any>) =>
+		field in row ? row[field] : row[canonical];
 	return [...rows].sort((a, b) => {
-		const aVal = a[sortBy.field];
-		const bVal = b[sortBy.field];
+		const aVal = read(a);
+		const bVal = read(b);
 		const aNull = isNullish(aVal);
 		if (aNull !== isNullish(bVal)) return (aNull ? -1 : 1) * dir;
 		if (!aNull && aVal < bVal) return -1 * dir;
@@ -1287,6 +1293,28 @@ function sortRows(
 		if (a.id > b.id) return 1 * dir;
 		return 0;
 	});
+}
+
+/**
+ * `sortBy` with its field mapped to the configured `fieldName`. The adapter
+ * factory maps `where` fields and data keys before calling the adapter but
+ * passes `sortBy.field` as the schema field name, so the adapter maps it, as
+ * Better Auth's MongoDB adapter does with `getFieldName`. A field the schema
+ * doesn't know, which `getFieldName` rejects, is kept as it is.
+ */
+function mapSortBy(
+	sortBy: { field: string; direction: "asc" | "desc" } | undefined,
+	model: string,
+	getFieldName: (args: { model: string; field: string }) => string,
+): { field: string; direction: "asc" | "desc" } | undefined {
+	if (!sortBy?.field) return sortBy;
+	let field: string;
+	try {
+		field = getFieldName({ model, field: sortBy.field });
+	} catch {
+		return sortBy;
+	}
+	return field === sortBy.field ? sortBy : { ...sortBy, field };
 }
 
 /**
@@ -1499,6 +1527,7 @@ export const firestoreAdapter: (
 		transaction: Transaction,
 		buffer: TxBuffer,
 		schema: AdapterSchema | undefined,
+		getFieldName: (args: { model: string; field: string }) => string,
 	): CustomAdapter => {
 		const reader = transactionReader(transaction);
 		const overlay: ReadOverlay = (ref) => {
@@ -1535,6 +1564,7 @@ export const firestoreAdapter: (
 
 		const txFindMany = async ({
 			model,
+			modelKey,
 			where,
 			limit,
 			offset,
@@ -1542,7 +1572,7 @@ export const firestoreAdapter: (
 		}: any): Promise<any[]> => {
 			let results = sortRows(
 				(await txMatches(model, where)).map((m) => m.row),
-				sortBy,
+				mapSortBy(sortBy, modelKey ?? model, getFieldName),
 			);
 			if (offset) results = results.slice(offset);
 			if (limit !== undefined) results = results.slice(0, limit);
@@ -1688,7 +1718,7 @@ export const firestoreAdapter: (
 	// the factory options. `config` is assembled per instance below so that
 	// `transaction` can close over that instance's better-auth options.
 	const customAdapter = {
-		adapter: ({ schema }) => {
+		adapter: ({ schema, getFieldName }) => {
 			return {
 				create: async ({ model, data }) => {
 					const col = getCollectionRef(db, model, collections);
@@ -1937,8 +1967,17 @@ export const firestoreAdapter: (
 					}
 					return result as any;
 				},
-				findMany: async ({ model, where, limit, offset, sortBy }) => {
+				findMany: async (args) => {
+					const { model, where, limit, offset } = args;
 					const col = getCollectionRef(db, model, collections);
+					// The schema key when the factory passes it (1.7); 1.6 passes
+					// only the configured name, which `getFieldName` also resolves.
+					const { modelKey } = args as { modelKey?: string };
+					const sortBy = mapSortBy(
+						args.sortBy,
+						modelKey ?? model,
+						getFieldName,
+					);
 
 					// Firestore sorts and pages natively only when it decides the
 					// whole where clause and the sort needs no composite index: a
@@ -2043,8 +2082,13 @@ export const firestoreAdapter: (
 							const buffer = new TxBuffer();
 							const txAdapter = createAdapterFactory({
 								config: { ...factoryConfig, transaction: false },
-								adapter: ({ schema }) =>
-									createTransactionAdapter(transaction, buffer, schema),
+								adapter: ({ schema, getFieldName }) =>
+									createTransactionAdapter(
+										transaction,
+										buffer,
+										schema,
+										getFieldName,
+									),
 							})(options);
 							const result = await run(txAdapter);
 							buffer.flush(transaction);
