@@ -357,7 +357,7 @@ Run the backfill (dry run, then real) before your first deploy on Better Auth 1.
 
 ## Migration from Auth.js/NextAuth
 
-Better Auth can keep using the Firestore data that Auth.js's Firebase adapter (`@auth/firebase-adapter`) wrote, where it is. The collection names match, and a field mapping in your Better Auth config covers the field names that differ. Users sign in once after the switch. See [Migrating from Auth.js](./docs/migrating-from-authjs.md).
+Better Auth can keep using the Firestore data that Auth.js's Firebase adapter (`@auth/firebase-adapter`) wrote, where it is. The collection names match, a field mapping in your Better Auth config covers the field names that differ, and a one-off update turns Auth.js's `emailVerified` dates into booleans. Users sign in once after the switch. See [Migrating from Auth.js](./docs/migrating-from-authjs.md).
 
 ## Recipes
 
@@ -610,7 +610,7 @@ No. Every Better Auth model, including plugin models such as `rateLimit`, is sto
 
 ### Can I migrate from Auth.js / NextAuth without changing existing Firestore data?
 
-Yes. The collection names already match, and mapping Better Auth's account and session field names to Auth.js's (`providerAccountId`, `provider`, `sessionToken`, …) lets Better Auth read the existing documents. Users sign in once after the switch. See [Migrating from Auth.js](./docs/migrating-from-authjs.md). The [AI Assistant Skill](#ai-assistant-skill) includes a migration guide for Cursor, Claude Code, and other agents.
+Yes. The collection names already match, and mapping Better Auth's account and session field names to Auth.js's (`providerAccountId`, `provider`, `sessionToken`, …) lets Better Auth read the existing documents. A one-off update turns Auth.js's `emailVerified` dates into booleans, and users sign in once after the switch. See [Migrating from Auth.js](./docs/migrating-from-authjs.md). The [AI Assistant Skill](#ai-assistant-skill) includes a migration guide for Cursor, Claude Code, and other agents.
 
 ### What's the difference between `better-auth-firestore` and `better-auth-firebase-auth`?
 
