@@ -1,4 +1,4 @@
-# better-auth-firestore
+# better-auth-firestore: the Firestore (Firebase) adapter for Better Auth
 
 [![npm version](https://img.shields.io/npm/v/better-auth-firestore.svg)](https://www.npmjs.com/package/better-auth-firestore)
 [![npm weekly downloads](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.npmjs.org%2Fdownloads%2Fpoint%2Flast-week%2Fbetter-auth-firestore&query=%24.downloads&label=npm&labelColor=CB3837&color=CB3837&logo=npm&logoColor=white)](https://www.npmjs.com/package/better-auth-firestore)
@@ -303,14 +303,14 @@ service cloud.firestore {
 }
 ```
 
-## Why this vs Auth.js Firebase adapter?
+## Better Auth Firestore adapter vs Auth.js Firebase adapter
 
-| Feature | Better Auth Firestore | Auth.js Firebase Adapter |
+| | `better-auth-firestore` | `@auth/firebase-adapter` (Auth.js) |
 |---|---|---|
-| **Status** | ✅ Active development | Now maintained by Better Auth team ([announcement](https://www.better-auth.com/blog/authjs-joins-better-auth)) |
-| **Firebase Admin SDK** | ✅ Uses Admin SDK | ✅ Uses Admin SDK |
-| **Data shape compatibility** | ✅ Matching shape, migration-free | - |
-| **Drop-in replacement** | ✅ Yes | - |
+| **Framework** | Better Auth | Auth.js (NextAuth) |
+| **Status** | Active; CI tests Better Auth 1.6 and 1.7 | Maintained by the Better Auth team, which recommends Better Auth for new projects ([announcement](https://www.better-auth.com/blog/authjs-joins-better-auth)) |
+| **Storage** | Firestore through the Firebase Admin SDK | Firestore through the Firebase Admin SDK |
+| **Default collections** | `users`, `sessions`, `accounts`, `verificationTokens` | `users`, `sessions`, `accounts`, `verificationTokens` |
 
 This adapter is the Better Auth-native solution for Firestore users, recommended for new projects.
 
@@ -650,6 +650,14 @@ Note that Firestore emulators do **not** enforce composite indexes, so index fai
 **If only your social users are affected and the backfill says there's nothing to do,** you ran it on adapter v1.3.0, which stamped `local:oauth:google` rather than the real `https://accounts.google.com` (same for `apple`, `facebook`, `line`). The field is present but wrong, so neither the startup warning nor the old command flags it. Upgrade the adapter and re-run the backfill — it repairs those documents. See [Upgrading to Better Auth 1.7](#upgrading-to-better-auth-17).
 
 ## FAQ
+
+### Is there a Firebase adapter for Better Auth?
+
+Yes. Better Auth ships no Firestore adapter of its own; `better-auth-firestore` is the Firestore adapter listed on Better Auth's [Community Adapters](https://www.better-auth.com/docs/adapters/community-adapters) page. Install `better-auth-firestore`, `firebase-admin` and `better-auth`, and pass `firestoreAdapter({ firestore })` as `database` in `betterAuth()` (see the [Quick start](#quick-start)). To also sign users in with Firebase Authentication, add [`better-auth-firebase-auth`](https://github.com/yultyyev/better-auth-firebase-auth).
+
+### Auth.js `@auth/firebase-adapter` or Better Auth with Firestore?
+
+Both keep users, accounts, sessions and verification tokens in your own Firestore through the Firebase Admin SDK, under the same default collection names. Auth.js is now maintained by the Better Auth team, which [recommends Better Auth for new projects](https://www.better-auth.com/blog/authjs-joins-better-auth) and keeps addressing Auth.js security patches. Better Auth adds its plugins, such as organizations, two-factor authentication and passkeys. To move an existing Auth.js project, see [Migration from Auth.js/NextAuth](#migration-from-authjsnextauth).
 
 ### Can I use Better Auth with Firebase?
 

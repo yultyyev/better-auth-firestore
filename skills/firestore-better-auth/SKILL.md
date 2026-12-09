@@ -7,7 +7,9 @@ description: >-
   without a SQL database (Postgres, MySQL), storing Better Auth users,
   sessions, accounts, and verification tokens in Firestore, using Better Auth
   together with Firebase Authentication (pair with better-auth-firebase-auth
-  for phone OTP, Google, and email/password sign-in), migrating from the
+  for phone OTP, Google, and email/password sign-in), looking for a Firebase
+  adapter for Better Auth, choosing between Auth.js's @auth/firebase-adapter
+  and Better Auth for a Firestore app, migrating from the
   Auth.js/NextAuth Firebase adapter to Better Auth, setting up Better Auth
   with a Firebase/Firestore backend in Next.js, NestJS, Node.js, or Firebase
   Cloud Functions (Express behind Firebase Hosting) or as the server for an
