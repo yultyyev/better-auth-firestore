@@ -23,6 +23,7 @@ This package stores Better Auth users, sessions, accounts, and verification toke
 - [skills.sh skill page](https://skills.sh/yultyyev/better-auth-firestore/firestore-better-auth): The `firestore-better-auth` agent skill on skills.sh
 - [better-auth-firebase-auth](https://github.com/yultyyev/better-auth-firebase-auth): Sister plugin for Firebase Auth identity providers
 - [NestJS example (better-auth-firebase-auth)](https://github.com/yultyyev/better-auth-firebase-auth/tree/main/examples/nestjs): NestJS backend with this adapter and Firebase sign-in, tested against the Firebase emulators
+- [Expo example (better-auth-firebase-auth)](https://github.com/yultyyev/better-auth-firebase-auth/tree/main/examples/expo): Expo app with phone sign-in and a separate Node.js server that uses this adapter (the adapter never runs in the app), tested against the Firebase emulators
 - [Better Auth docs](https://www.better-auth.com/docs): Framework documentation
 - [Better Auth adapter guide](https://www.better-auth.com/docs/guides/create-a-db-adapter): How database adapters work
 - [Better Auth 1.7 upgrade guide](https://better-auth.com/docs/guides/1-7-upgrade-guide): Official upgrade steps (account identity backfill, breaking changes)

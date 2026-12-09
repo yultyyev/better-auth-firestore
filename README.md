@@ -260,6 +260,7 @@ Every version above is exercised in CI (typecheck + build). TypeScript is an
 | Node 22+ | ✅ | Required (active LTS and newer). `import` works throughout; `require()` needs 22.12+ — see below. |
 | Next.js on Vercel (Node.js runtime) | ✅ | Default serverless runtime — fully supported |
 | NestJS | ✅ | Mount Better Auth with `@thallesp/nestjs-better-auth` — see [Usage with NestJS](#usage-with-nestjs) |
+| Expo / React Native | ✅ server only | The app calls a Better Auth server on Node.js that uses this adapter; never import the adapter in the app — see [Usage with Expo](#usage-with-expo-react-native) |
 | Cloud Functions / Cloud Run | ✅ | Default credentials, no key. Behind Firebase Hosting, name the session cookie `__session`: see [the recipe](#usage-with-firebase-cloud-functions) |
 | Vercel Edge Runtime (`runtime = 'edge'`) | ❌ | Firebase Admin SDK requires Node.js |
 | Cloudflare Workers | ❌ | Firebase Admin SDK requires Node.js |
@@ -524,6 +525,12 @@ export class AppModule {}
 ```
 
 [`examples/nestjs`](https://github.com/yultyyev/better-auth-firebase-auth/tree/main/examples/nestjs) in `better-auth-firebase-auth` is a complete NestJS app with this adapter and Firebase sign-in. Its CI test signs in through Nest against the Firebase Auth and Firestore emulators and checks the user, session and account documents.
+
+### Usage with Expo (React Native)
+
+The adapter runs only on the Better Auth server: it needs `firebase-admin`, which doesn't run in a React Native app. The Expo app signs in through a Node.js server whose `betterAuth()` uses `firestoreAdapter`, as Better Auth's [Expo guide](https://www.better-auth.com/docs/integrations/expo) describes for a separate backend.
+
+[`examples/expo`](https://github.com/yultyyev/better-auth-firebase-auth/tree/main/examples/expo) in `better-auth-firebase-auth` is an Expo app with phone sign-in and a separate Node.js server that uses this adapter. Its CI test signs in through that server against the Firebase Auth and Firestore emulators, checks the user, session and account documents, and checks that the app's bundle contains no `firebase-admin`. The Expo-specific setup (the `expo()` plugin, the app's scheme in `trustedOrigins`, the client, phone sign-in) is in that repo's [Expo / React Native](https://github.com/yultyyev/better-auth-firebase-auth#expo--react-native) section.
 
 ### Usage in Node.js script
 

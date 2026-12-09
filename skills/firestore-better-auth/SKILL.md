@@ -10,7 +10,8 @@ description: >-
   for phone OTP, Google, and email/password sign-in), migrating from the
   Auth.js/NextAuth Firebase adapter to Better Auth, setting up Better Auth
   with a Firebase/Firestore backend in Next.js, NestJS, Node.js, or Firebase
-  Cloud Functions (Express behind Firebase Hosting), upgrading a
+  Cloud Functions (Express behind Firebase Hosting) or as the server for an
+  Expo / React Native app, upgrading a
   Firestore-backed app to Better Auth 1.7 (account issuer backfill), or
   troubleshooting Firestore index errors, incrementOne errors, and
   FIREBASE_PRIVATE_KEY issues.
@@ -213,6 +214,7 @@ No credentials or service account needed when using the emulator.
 | Node 22+ | ✅ Required (LTS+). ESM build; `require()` needs Node 22.12+ |
 | Next.js on Vercel (Node.js runtime) | ✅ Recommended |
 | NestJS (Better Auth mounted with `@thallesp/nestjs-better-auth`) | ✅ |
+| Expo / React Native (the app calls a Better Auth server on Node.js with `expo()` and this adapter) | ✅ Server only: never import the adapter or `firebase-admin` in the app (see [examples/expo](https://github.com/yultyyev/better-auth-firebase-auth/tree/main/examples/expo)) |
 | Cloud Functions / Cloud Run | ✅ Default credentials, no key. Behind Firebase Hosting, name the session cookie `__session` with `advanced.useSecureCookies: false` (Hosting strips every other cookie) and read the client IP from `fastly-client-ip` (`advanced.ipAddress.ipAddressHeaders`) so rate limiting tells visitors apart (see [examples/cloud-functions](https://github.com/yultyyev/better-auth-firestore/tree/main/examples/cloud-functions)) |
 | Vercel Edge Runtime (`runtime = 'edge'`) | ❌ Admin SDK requires Node.js |
 | Cloudflare Workers | ❌ Admin SDK requires Node.js |
