@@ -206,10 +206,15 @@ function applyOperator(
 			return query.where(field, "==", value);
 		case "in":
 			return query.where(field, "in", value);
-		case "starts_with":
-			return query
-				.where(field, ">=", value)
-				.where(field, "<", value + "\uf8ff");
+		case "starts_with": {
+			// `>=` the prefix and `<` its successor in Firestore's string order
+			// (code point order), so every continuation is in range: `value +
+			// "\uf8ff"` left out emoji and everything else above U+F8FF.
+			let q = query;
+			for (const bound of prefixRange(field, value))
+				q = applyOperator(q, field, operatorOf(bound), bound.value);
+			return q;
+		}
 		case "gt":
 			return query.where(field, ">", value);
 		case "gte":
@@ -917,8 +922,9 @@ const MAX_QUERY_BYTES = 1499;
 
 /** Whether Firestore can be sent `value` (for `in`, each value of the list) for `op`. */
 function fitsQuery(op: string, value: unknown): boolean {
-	// `applyOperator` bounds `starts_with` by `value + ""`, 3 bytes more.
-	const extra = op === "starts_with" ? 3 : 0;
+	// `applyOperator` bounds `starts_with` by the prefix's successor, which
+	// can be a byte longer.
+	const extra = op === "starts_with" ? 1 : 0;
 	const values = op === "in" && Array.isArray(value) ? value : [value];
 	return values.every(
 		(v) =>
@@ -1281,8 +1287,19 @@ function sortRows(
 		const bVal = b[sortBy.field];
 		const aNull = isNullish(aVal);
 		if (aNull !== isNullish(bVal)) return (aNull ? -1 : 1) * dir;
-		if (!aNull && aVal < bVal) return -1 * dir;
-		if (!aNull && aVal > bVal) return 1 * dir;
+		if (!aNull) {
+			// Strings in Firestore's order (code points); `<` compares UTF-16
+			// code units, which puts an emoji before U+E000.
+			const order =
+				typeof aVal === "string" && typeof bVal === "string"
+					? compareStrings(aVal, bVal)
+					: aVal < bVal
+						? -1
+						: aVal > bVal
+							? 1
+							: 0;
+			if (order !== 0) return order * dir;
+		}
 		if (a.id < b.id) return -1 * dir;
 		if (a.id > b.id) return 1 * dir;
 		return 0;
