@@ -204,8 +204,13 @@ describe("values too long for a Firestore query", () => {
 
 	it("matches a long `starts_with` prefix", async () => {
 		const { adapter, real, twin } = await seed();
-		// The adapter's `starts_with` range adds 3 bytes to its upper bound.
-		for (const prefix of ["a".repeat(1497), "a".repeat(1600)]) {
+		// The adapter's `starts_with` upper bound, the prefix's successor, can
+		// be a byte longer than the prefix.
+		for (const prefix of [
+			"a".repeat(1497),
+			"a".repeat(1498),
+			"a".repeat(1600),
+		]) {
 			const rows = await adapter.findMany<{ id: string }>({
 				model: "user",
 				where: [{ field: "email", operator: "starts_with", value: prefix }],
