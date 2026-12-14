@@ -44,7 +44,7 @@ pnpm run deploy
 
 The function runs as the project's default compute service account, which Google Cloud makes a project Editor. If your organization turns that automatic grant off, give the account `roles/datastore.user` so it can read and write Firestore.
 
-`@google-cloud/functions-framework` is a dependency even though the code never imports it: Cloud Build refuses a pnpm project without it. `packageManager` pins pnpm 10 for the same reason. Without it Cloud Build installs the newest pnpm, and pnpm 11 ignores the `pnpm.overrides` in `package.json` and rejects lockfile entries published less than a day ago, so the build fails.
+`@google-cloud/functions-framework` is a dependency even though the code never imports it: Cloud Build refuses a pnpm project without it. `packageManager` pins pnpm 12.29.0 for the same reason: without it Cloud Build installs the newest pnpm. The overrides live in `pnpm-workspace.yaml`, because pnpm 11 and later ignore `pnpm.overrides` in `package.json`.
 
 The function reads `BETTER_AUTH_SECRET` as a [Cloud Functions secret](https://firebase.google.com/docs/functions/config-env#secret-manager). Secrets only exist at runtime, which is why `src/index.ts` builds the Better Auth instance in `onInit` instead of at the top level: the Firebase CLI loads the module without them to find the functions it deploys.
 
