@@ -25,7 +25,7 @@
   "devDependencies": {
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "firebase-tools": "^15.39.0",
+    "firebase-tools": "^16.0.1",
     "typescript": "^7.0.2"
   },
   "pnpm": {
