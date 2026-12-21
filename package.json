@@ -92,7 +92,7 @@
     "@semantic-release/changelog": "^7.0.0",
     "@semantic-release/commit-analyzer": "^13.0.1",
     "@semantic-release/github": "^12.0.11",
-    "@semantic-release/npm": "^13.2.0",
+    "@semantic-release/npm": "^14.0.0",
     "@semantic-release/release-notes-generator": "^14.1.1",
     "better-auth": "^1.7.30",
     "firebase-admin": "^14.6.0",
