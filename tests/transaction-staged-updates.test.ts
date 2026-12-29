@@ -162,7 +162,7 @@ describe("transaction reads see staged updates", () => {
 			return tx.findMany({
 				model: "user",
 				where: [
-					{ field: "email", value: "nobody@example.com" },
+					{ field: "email", value: "nobody@example.com", connector: "OR" },
 					{ field: "name", value: "new", connector: "OR" },
 				],
 			});

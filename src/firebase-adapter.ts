@@ -683,26 +683,20 @@ class TxBuffer {
 
 /**
  * Splits a where clause into its OR groups: AND-within-group, OR-between-
- * groups (a new group starts at every `connector: "OR"`).
+ * groups. Better Auth's where clause is flat: every AND clause must match
+ * and, if any clause is OR-connected, at least one of those must match too,
+ * wherever they stand in the list. So there is one group per OR clause, each
+ * with all the AND clauses, or a single group when nothing is OR-connected.
  */
 function splitOrGroups(where: WhereCondition[]): WhereCondition[][] {
-	const groups: WhereCondition[][] = [];
-	let current: WhereCondition[] = [];
-	for (const cond of where) {
-		if (cond.connector === "OR" && current.length > 0) {
-			groups.push(current);
-			current = [cond];
-		} else {
-			current.push(cond);
-		}
-	}
-	if (current.length > 0) groups.push(current);
-	return groups;
+	const and = where.filter((cond) => cond.connector !== "OR");
+	const or = where.filter((cond) => cond.connector === "OR");
+	return or.length > 0 ? or.map((cond) => [...and, cond]) : [and];
 }
 
 /**
- * Evaluates a where clause against an in-memory app-side row. AND-within-
- * group, OR-between-groups (a new group starts at every `connector: "OR"`).
+ * Evaluates a where clause against an in-memory app-side row, by the same OR
+ * groups (`splitOrGroups`) the reads use.
  */
 function matchesWhere(
 	appData: Record<string, any>,
