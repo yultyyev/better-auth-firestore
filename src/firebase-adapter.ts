@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
 	type AdapterFactoryConfig,
 	type AdapterFactoryOptions,
@@ -79,24 +80,38 @@ type WhereCondition = {
  */
 const FIRESTORE_IN_CHUNK_SIZE = 30;
 
+/**
+ * Firestore also allows 100 filters, sort orders and parent documents per
+ * query, counted after it expands an `in` into one copy of the query's
+ * filters per value. This leaves room for one sort order and one parent.
+ */
+const MAX_EXPANDED_FILTERS = 98;
+
+/** How many values of an `in` one query with these conditions can hold. */
+function inChunkSize(where: WhereCondition[]): number {
+	const size = Math.floor(MAX_EXPANDED_FILTERS / where.length);
+	return Math.max(1, Math.min(FIRESTORE_IN_CHUNK_SIZE, size));
+}
+
 type OversizedInClause = WhereCondition & {
 	operator: "in";
 	value: readonly unknown[];
 };
 
 /**
- * Narrows a where clause to an `in` condition whose value array exceeds
- * Firestore's 30-value cap. Used by query methods to trigger chunked
+ * Narrows a where clause to an `in` condition whose value array is too long
+ * for one query (`inChunkSize`). Used by query methods to trigger chunked
  * sub-queries.
  */
 function findOversizedInClause(
 	where: WhereCondition[] | undefined,
 ): OversizedInClause | undefined {
-	return (where ?? []).find(
+	const conditions = where ?? [];
+	return conditions.find(
 		(w): w is OversizedInClause =>
 			w.operator === "in" &&
 			Array.isArray(w.value) &&
-			w.value.length > FIRESTORE_IN_CHUNK_SIZE,
+			w.value.length > inChunkSize(conditions),
 	);
 }
 
@@ -108,9 +123,10 @@ function getChunkedWhereClauses(
 		return [where];
 	}
 
+	const size = inChunkSize(where);
 	const chunkedClauses: WhereCondition[][] = [];
-	for (let i = 0; i < oversized.value.length; i += FIRESTORE_IN_CHUNK_SIZE) {
-		const chunk = oversized.value.slice(i, i + FIRESTORE_IN_CHUNK_SIZE);
+	for (let i = 0; i < oversized.value.length; i += size) {
+		const chunk = oversized.value.slice(i, i + size);
 		chunkedClauses.push(
 			where.map((w) =>
 				w === oversized ? { ...w, value: chunk as WhereCondition["value"] } : w,
@@ -629,7 +645,7 @@ class TxBuffer {
 		const existing = this.byPath.get(ref.path);
 		if (existing && existing.op !== "delete") {
 			Object.assign(existing.docData, updateDocData);
-			Object.assign(existing.appData, updateAppData);
+			Object.assign(existing.appData, updateAppData, { id: ref.id });
 			return existing;
 		}
 		const entry: TxBufferWriteEntry = {
@@ -801,14 +817,24 @@ function matchesCondition(
 		cond.field !== "id" && typeof value === "string"
 			? value.replace(/\p{Cs}/gu, "\uFFFD")
 			: value;
-	const norm = (value: unknown) => {
-		const c = comparable(stored(value));
+	const text = (value: unknown): unknown => {
+		if (Array.isArray(value)) return value.map(text);
+		const c = stored(value);
 		return insensitive && typeof c === "string" ? c.toLowerCase() : c;
 	};
-	const equals = (target: unknown) =>
-		isNullish(target)
-			? isNullish(val)
-			: !isNullish(val) && norm(val) === norm(target);
+	const norm = (value: unknown) => comparable(text(value));
+	// Arrays by value, as Firestore compares them: a stored one is always a
+	// different object than the one in the condition.
+	const same = (a: unknown, b: unknown) => a === b || isDeepStrictEqual(a, b);
+	const equalsAny = (targets: unknown[]) => {
+		const own = norm(val);
+		return targets.some((target) =>
+			isNullish(target)
+				? isNullish(val)
+				: !isNullish(val) && same(own, norm(target)),
+		);
+	};
+	const equals = (target: unknown) => equalsAny([target]);
 	const list = (): unknown[] =>
 		Array.isArray(cond.value) ? cond.value : [cond.value];
 	const op = operatorOf(cond);
@@ -820,9 +846,9 @@ function matchesCondition(
 				? !isNullish(val)
 				: !isNullish(val) && !equals(cond.value);
 		case "in":
-			return list().some(equals);
+			return equalsAny(list());
 		case "not_in":
-			return !isNullish(val) && !list().some(equals);
+			return !isNullish(val) && !equalsAny(list());
 		case "gt":
 		case "gte":
 		case "lt":
@@ -850,14 +876,17 @@ function matchesCondition(
 	}
 }
 
-/** Convert a Firestore document body (db-side keys, Timestamps) to app shape. */
+/**
+ * Convert a Firestore document body (db-side keys, Timestamps) to app shape.
+ * A row's `id` is its document's, so an `id` in the body is left out.
+ */
 function dbDataToAppData(
 	data: Record<string, any>,
 	mapper: FieldMapper,
 ): Record<string, any> {
 	const result: Record<string, any> = {};
 	for (const [k, v] of Object.entries(data)) {
-		if (k === "__name__") continue;
+		if (k === "__name__" || k === "id") continue;
 		result[mapper.fromDb(k)] = convertTimestamp(v);
 	}
 	return result;
