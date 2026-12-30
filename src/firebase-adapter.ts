@@ -1191,6 +1191,13 @@ type ReadOverlay = (
 	ref: FirebaseFirestore.DocumentReference,
 ) => Record<string, any> | null | undefined;
 
+/** Whether two plans get the same documents from Firestore. */
+function isSameRead(a: GroupPlan, b: GroupPlan): boolean {
+	const x: unknown[] = a.docIds ?? a.server;
+	const y: unknown[] = b.docIds ?? b.server;
+	return x.length === y.length && x.every((item, i) => item === y[i]);
+}
+
 /**
  * Every document that satisfies `where`, each once, in the order Firestore
  * returns them; with `limit`, only the first ones.
@@ -1204,15 +1211,26 @@ async function readMatches(
 ): Promise<Match[]> {
 	const { limit, overlay } = options;
 	const groups = where && where.length > 0 ? splitOrGroups(where) : [[]];
-	// A staged row is checked against its whole group: the read that returns
-	// its stored version may come from another part of a split `in`.
-	const reads = groups.flatMap((group) =>
-		splitLongIn(group).map((part) => ({ group, part })),
-	);
+	// The groups of a mixed filter share its AND clauses, so several can plan
+	// the same read. It runs once, and a document needs to pass one of their
+	// checks. A staged row is checked against its whole group: the read that
+	// returns its stored version may come from another part of a split `in`.
+	const reads: {
+		plan: GroupPlan;
+		checks: { group: WhereCondition[]; memory: WhereCondition[] }[];
+	}[] = [];
+	for (const group of groups) {
+		for (const part of splitLongIn(group)) {
+			const plan = planGroup(part);
+			if (!plan) continue;
+			const check = { group, memory: plan.memory };
+			const same = reads.find((read) => isSameRead(read.plan, plan));
+			if (same) same.checks.push(check);
+			else reads.push({ plan, checks: [check] });
+		}
+	}
 	const matches = new Map<string, Match>();
-	for (const { group, part } of reads) {
-		const plan = planGroup(part);
-		if (!plan) continue;
+	for (const { plan, checks } of reads) {
 		// Firestore may stop early only when it decides the whole match. The
 		// parts of one split group match disjoint documents.
 		const serverLimit =
@@ -1232,8 +1250,10 @@ async function readMatches(
 			const row = staged
 				? { ...staged }
 				: { id: snap.id, ...dbDataToAppData(snap.data() ?? {}, mapper) };
-			const conditions = staged ? group : plan.memory;
-			if (!conditions.every((cond) => matchesCondition(row, cond))) continue;
+			const passes = checks.some(({ group, memory }) =>
+				(staged ? group : memory).every((cond) => matchesCondition(row, cond)),
+			);
+			if (!passes) continue;
 			matches.set(snap.ref.path, { ref: snap.ref, row });
 			if (limit !== undefined && matches.size >= limit)
 				return Array.from(matches.values());

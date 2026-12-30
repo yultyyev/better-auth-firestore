@@ -1,4 +1,4 @@
-import type { Firestore } from "firebase-admin/firestore";
+import { Firestore, Query, Transaction } from "firebase-admin/firestore";
 import { firestoreAdapter } from "../src";
 import { initFirestore } from "../src/firestore";
 
@@ -157,6 +157,41 @@ describe.each([
 		const many = await run((on) => on.findMany({ model: "user", where }));
 		expect(ids(many)).toEqual(["keep-alice"]);
 	});
+
+	it.each([
+		[
+			"by id",
+			{ field: "id", operator: "in", value: ["keep-alice", "keep-carol"] },
+		],
+		["by a range", { field: "image", operator: "gte", value: KEEP }],
+	])(
+		"reads the documents an AND clause selects %s once, not once per OR clause",
+		async (_how, and) => {
+			const reads = [
+				vi.spyOn(Firestore.prototype, "getAll"),
+				vi.spyOn(Query.prototype, "get"),
+				vi.spyOn(Transaction.prototype, "getAll"),
+				vi.spyOn(Transaction.prototype, "get"),
+			];
+			try {
+				const where = [
+					and,
+					...["Ali", "Bo", "nobody"].map((value) => ({
+						field: "name",
+						operator: "starts_with",
+						value,
+						connector: "OR",
+					})),
+				];
+				const many = await run((on) => on.findMany({ model: "user", where }));
+				expect(ids(many)).toContain("keep-alice");
+				const calls = reads.map((read) => read.mock.calls.length);
+				expect(calls.reduce((a, b) => a + b)).toBe(1);
+			} finally {
+				for (const read of reads) read.mockRestore();
+			}
+		},
+	);
 
 	it("findOne, update and delete pick the document that matches both parts", async () => {
 		const where = [image(KEEP), orName("Bob"), orName("nobody")];
