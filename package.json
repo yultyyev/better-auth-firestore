@@ -88,18 +88,18 @@
   },
   "devDependencies": {
     "@better-auth/test-utils": "1.7.30",
-    "@biomejs/biome": "^2.6.9",
+    "@biomejs/biome": "^2.6.12",
     "@semantic-release/changelog": "^8.0.0",
     "@semantic-release/commit-analyzer": "^13.0.1",
     "@semantic-release/github": "^13.0.2",
     "@semantic-release/npm": "^14.0.1",
     "@semantic-release/release-notes-generator": "^15.0.1",
     "better-auth": "^1.7.30",
-    "firebase-admin": "^14.6.0",
-    "rimraf": "^6.1.4",
-    "semantic-release": "^26.0.2",
+    "firebase-admin": "^14.7.0",
+    "rimraf": "^6.1.6",
+    "semantic-release": "^26.0.3",
     "typescript": "^5.9.3",
-    "vite": "^8.4.2",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2"
   },
   "pnpm": {
