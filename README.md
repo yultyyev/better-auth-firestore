@@ -576,6 +576,14 @@ Note that Firestore emulators do **not** enforce composite indexes, so index fai
 - Set `advanced.ipAddress.ipAddressHeaders` to the header your proxy puts the client's IP in. Without it, clients behind a proxy can all share one key, and one document.
 - If traffic on one key comes in bursts, keep rate limits in `secondaryStorage` (Redis, Upstash) with `rateLimit.storage: "secondary-storage"`, or in memory with `"memory"` (per server instance).
 
+### Duplicate creates hang or fail with a 409 when `preferRest` is on
+
+**Symptom:** With `db.settings({ preferRest: true })`, creating a document whose id already exists retries for minutes, or fails with error code 409 or 10 instead of `Duplicate key: …`. Two sign-in codes requested at once for the same email can trigger it on Better Auth 1.7.28 or later.
+
+**Cause:** Over REST, Firestore answers a duplicate create with HTTP 409, and `google-gax` (the HTTP layer under `firebase-admin`) before 6.5.0 didn't report that as "already exists". The default gRPC transport is not affected.
+
+**Fix:** Upgrade to `firebase-admin` 14.4 or later. If your lockfile still holds `google-gax` below 6.5.0 (check with `npm ls google-gax` or `pnpm why google-gax`), update it too. If you can't upgrade, turn `preferRest` off, and unset the `FIRESTORE_PREFER_REST` environment variable, which also turns it on.
+
 ### Error: `Adapter "firestore" must implement incrementOne for atomic guarded counter updates`
 
 **Symptom:** After upgrading to Better Auth 1.7, rate-limited routes, organization invitations / team seats, device authorization, or two-factor verification throw this error.
