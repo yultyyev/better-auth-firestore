@@ -12,11 +12,19 @@
 - **Install:** `pnpm add better-auth-firestore firebase-admin better-auth`
 - **Docs:** [Quickstart](#quick-start) • [Options](#options) • [Better Auth 1.7 upgrade](#upgrading-to-better-auth-17) • [Migrating from Auth.js](./docs/migrating-from-authjs.md) • [Emulator](#using-the-firestore-emulator)
 - **Examples:** [`/examples/nextjs`](./examples/nextjs) is a complete Next.js App Router app; [`/examples/cloud-functions`](./examples/cloud-functions) runs Better Auth on Express in a Firebase Cloud Function behind Firebase Hosting
-- **AI skill:** [`firestore-better-auth` on skills.sh](https://skills.sh/yultyyev/better-auth-firestore/firestore-better-auth) for Cursor, Claude Code, Codex & 70+ agents — `npx skills add yultyyev/better-auth-firestore` • [llms.txt](./llms.txt)
+- **For AI assistants:** [llms.txt](./llms.txt)
+
+**Let your coding agent set it up.** Install the [agent skill](#set-it-up-with-your-ai-agent) for Claude Code, Cursor, Codex and [70+ other agents](https://github.com/vercel-labs/skills/blob/main/docs/agents.md):
+
+```bash
+npx skills add yultyyev/better-auth-firestore
+```
+
+Then ask:
 
 > *"Use Firestore as the database for my Better Auth app."*
 >
-> With the [agent skill](#set-it-up-with-your-ai-agent) installed, Claude Code, Cursor or Codex follows it: installs the packages, sets up Firebase Admin credentials (including the `FIREBASE_PRIVATE_KEY` newline fix), adds `firestoreAdapter` to `betterAuth()`, and keeps the auth routes off the Edge runtime.
+> The agent installs the packages, sets up Firebase Admin credentials (including the `FIREBASE_PRIVATE_KEY` newline fix), adds `firestoreAdapter` to `betterAuth()`, mounts the auth route, and keeps it off the Edge runtime.
 
 ---
 
@@ -34,10 +42,13 @@ Use `better-auth-firebase-auth` for authentication and `better-auth-firestore` f
 ```ts
 import { firestoreAdapter } from "better-auth-firestore";
 import { firebaseAuthPlugin } from "better-auth-firebase-auth/server";
+import { getApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 
 export const auth = betterAuth({
   database: firestoreAdapter({ firestore }),
-  plugins: [firebaseAuthPlugin({ firebaseAdminAuth: getAuth() })],
+  // "better-auth" is the app that initFirestore() creates in the Quick start.
+  plugins: [firebaseAuthPlugin({ firebaseAdminAuth: getAuth(getApp("better-auth")) })],
 });
 ```
 
@@ -74,10 +85,14 @@ bun add better-auth-firestore firebase-admin better-auth
 ```ts
 import { firestoreAdapter } from "better-auth-firestore";
 import { betterAuth } from "better-auth";
+import { initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 
+// Uses GOOGLE_APPLICATION_CREDENTIALS, or the default credentials on Google Cloud
+const app = initializeApp();
+
 export const auth = betterAuth({
-  database: firestoreAdapter({ firestore: getFirestore() })
+  database: firestoreAdapter({ firestore: getFirestore(app) })
 });
 ```
 
@@ -115,7 +130,7 @@ export const auth = betterAuth({
 
 ## Set it up with your AI agent
 
-Install the [agent skill](https://skills.sh/yultyyev/better-auth-firestore/firestore-better-auth) once, and Claude Code, Cursor, Codex, Copilot, Windsurf and [70+ other agents](https://skills.sh) can set the adapter up from a plain request:
+Install the [agent skill](https://skills.sh/yultyyev/better-auth-firestore/firestore-better-auth) once, and Claude Code, Cursor, Codex, Copilot, Windsurf and [70+ other agents](https://github.com/vercel-labs/skills/blob/main/docs/agents.md) can set the adapter up from a plain request:
 
 ```bash
 npx skills add yultyyev/better-auth-firestore
@@ -188,7 +203,7 @@ From the downloaded service account JSON file, extract these values:
 
 ### 6. (Optional) Set up Security Rules
 
-The adapter uses the Firebase Admin SDK (server-side), so Firestore security rules should deny direct client access. See [Firestore Security Rules](#firestore-security-rules) below.
+The adapter uses the Firebase Admin SDK (server-side), so Firestore security rules should deny direct client access. See [Firestore Security Rules](#minimal-firestore-security-rules-serveradmin-only) below.
 
 ## Environment Variables
 
@@ -515,7 +530,7 @@ pnpm run dev
 
 Or add `FIRESTORE_EMULATOR_HOST=localhost:8080` to your `.env` file (supported by Next.js, Vite, etc.).
 
-> **Note:** No credential or service account setup is needed when using the emulator — the Admin SDK skips authentication automatically.
+> **Note:** No credential or service account setup is needed when using the emulator — the Admin SDK skips authentication automatically. Leave `credential` out of `initFirestore()` when the variable is set, because `cert()` throws without a key, and pass any `projectId`, such as `demo-app`.
 
 ### Running tests
 
@@ -630,7 +645,7 @@ Yes, from v1.3. The same release also works with Better Auth 1.6 (both are teste
 
 ## AI Assistant Skill
 
-The agent skill lives at [`skills/firestore-better-auth/SKILL.md`](./skills/firestore-better-auth/SKILL.md). It works with Cursor, Claude Code, Codex, Copilot, Windsurf, and [70+ other agents](https://skills.sh) via the [skills.sh](https://skills.sh) ecosystem.
+The agent skill lives at [`skills/firestore-better-auth/SKILL.md`](./skills/firestore-better-auth/SKILL.md). It works with Cursor, Claude Code, Codex, Copilot, Windsurf, and [70+ other agents](https://github.com/vercel-labs/skills/blob/main/docs/agents.md) via the [skills.sh](https://skills.sh) ecosystem.
 
 The skill teaches AI assistants the correct setup, environment variable handling, and common gotchas. It also triggers when you ask about adding Better Auth to a Firebase app, using Firestore with Better Auth, pairing it with Firebase Authentication, migrating from Auth.js/NextAuth, or troubleshooting `FIREBASE_PRIVATE_KEY` issues.
 

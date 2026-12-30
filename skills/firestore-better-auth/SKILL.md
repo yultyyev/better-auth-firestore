@@ -1,22 +1,23 @@
 ---
 name: firestore-better-auth
-version: 1.1.0
 description: >-
-  Use Firestore as the database adapter for Better Auth (Firebase Admin SDK).
-  Use when adding Better Auth to a Firebase or Google Cloud Firestore project
-  without a SQL database (Postgres, MySQL), storing Better Auth users,
-  sessions, accounts, and verification tokens in Firestore, using Better Auth
-  together with Firebase Authentication (pair with better-auth-firebase-auth
-  for phone OTP, Google, and email/password sign-in), looking for a Firebase
-  adapter for Better Auth, choosing between Auth.js's @auth/firebase-adapter
-  and Better Auth for a Firestore app, migrating from the
-  Auth.js/NextAuth Firebase adapter to Better Auth, setting up Better Auth
-  with a Firebase/Firestore backend in Next.js, NestJS, Node.js, or Firebase
-  Cloud Functions (Express behind Firebase Hosting) or as the server for an
-  Expo / React Native app, upgrading a
-  Firestore-backed app to Better Auth 1.7 (account issuer backfill), or
-  troubleshooting Firestore index errors, incrementOne errors, and
-  FIREBASE_PRIVATE_KEY issues.
+  Set up Firestore as the database for Better Auth with better-auth-firestore,
+  an adapter on the Firebase Admin SDK, so no Postgres or other SQL database is
+  needed. Use when the user wants to add Better Auth to a Firebase or Firestore
+  app; find a Firebase adapter for Better Auth; store Better Auth users,
+  sessions, accounts and verification tokens in Firestore; use Better Auth with
+  Firebase Authentication (phone OTP, Google, email/password); move from
+  Auth.js / NextAuth and @auth/firebase-adapter to Better Auth, or choose
+  between them; run Better Auth with Firestore on Next.js, NestJS, Express,
+  Node.js, Firebase Cloud Functions or as the server for an Expo / React Native
+  app; test against the Firestore emulator; upgrade to Better Auth 1.7; or fix
+  FIREBASE_PRIVATE_KEY, "query requires an index" or incrementOne errors.
+license: MIT
+compatibility: Requires Node.js 22+. The Firebase Admin SDK does not run on edge runtimes or in a React Native app.
+metadata:
+  version: "1.2.0"
+  homepage: https://github.com/yultyyev/better-auth-firestore
+  install: npx skills add yultyyev/better-auth-firestore
 ---
 
 # Firestore Adapter for Better Auth
@@ -27,58 +28,99 @@ description: >-
 
 ---
 
-## Install
+## Set up
+
+Look at the project first:
+
+- **It holds Auth.js / NextAuth data:** keep its collections and read [the migration section](#migration-from-authjs--nextauth-firebase-adapter) before switching the adapter.
+- **It has a `users`, `accounts` or `sessions` collection of its own (not Auth.js's):** give Better Auth other names, for example `collections: { users: "auth_users" }`, so the two don't share documents.
+- **It already initializes `firebase-admin`:** pass that app's Firestore to the adapter (`firestoreAdapter({ firestore: getFirestore(app) })`) instead of creating a second app in step 3. The adapter needs `firebase-admin` 13 or later.
+- **It signs users in with Firebase Authentication:** add [the Firebase Auth plugin](#using-with-the-firebase-auth-plugin) to keep that sign-in.
+- **It has no server:** Better Auth needs one on Node.js, such as Next.js route handlers or a Cloud Function. The adapter can't run in the browser or in a mobile app.
+
+### 1. Install
+
+Use the project's package manager:
 
 ```bash
 pnpm add better-auth-firestore firebase-admin better-auth
 ```
 
----
+### 2. Set the environment variables
 
-## Minimal setup
-
-```ts
-import { firestoreAdapter } from "better-auth-firestore";
-import { betterAuth } from "better-auth";
-import { getFirestore } from "firebase-admin/firestore";
-
-export const auth = betterAuth({
-  database: firestoreAdapter({ firestore: getFirestore() }),
-});
+```bash
+BETTER_AUTH_SECRET=   # openssl rand -base64 32
+BETTER_AUTH_URL=http://localhost:3000
+FIREBASE_PROJECT_ID=your-project-id
+FIREBASE_CLIENT_EMAIL=firebase-adminsdk@your-project.iam.gserviceaccount.com
+FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
 ```
 
----
+Skip the `FIREBASE_*` values on Cloud Functions and Cloud Run, which have default credentials, and in a project that already initializes `firebase-admin`. Otherwise they come from a service account key: Firebase console → Project settings → Service accounts → Generate new private key. The user creates that key. Keep it out of git and out of client code.
 
-## Full setup with credentials
+### 3. Create the auth instance
 
 ```ts
+// lib/auth.ts (server only)
 import { betterAuth } from "better-auth";
 import { firestoreAdapter, initFirestore } from "better-auth-firestore";
 import { cert } from "firebase-admin/app";
 
 const firestore = initFirestore({
-  credential: cert({
-    projectId: process.env.FIREBASE_PROJECT_ID!,
-    clientEmail: process.env.FIREBASE_CLIENT_EMAIL!,
-    privateKey: process.env.FIREBASE_PRIVATE_KEY!.replace(/\\n/g, "\n"),
-  }),
+  // The emulator needs no key, and cert() throws without one.
+  ...(process.env.FIRESTORE_EMULATOR_HOST
+    ? {}
+    : {
+        credential: cert({
+          projectId: process.env.FIREBASE_PROJECT_ID!,
+          clientEmail: process.env.FIREBASE_CLIENT_EMAIL!,
+          // Env vars often hold the key with literal \n: turn them into newlines.
+          privateKey: process.env.FIREBASE_PRIVATE_KEY!.replace(/\\n/g, "\n"),
+        }),
+      }),
   projectId: process.env.FIREBASE_PROJECT_ID!,
   name: "better-auth",
 });
 
 export const auth = betterAuth({
-  database: firestoreAdapter({
-    firestore,
-    namingStrategy: "default", // or "snake_case"
-    collections: {
-      // users: "users",
-      // sessions: "sessions",
-      // accounts: "accounts",
-      // verificationTokens: "verificationTokens",
-    },
-  }),
+  database: firestoreAdapter({ firestore }),
+  emailAndPassword: { enabled: true }, // or the sign-in methods the app needs
 });
 ```
+
+On Cloud Functions and Cloud Run, use the default credentials instead of a key:
+
+```ts
+import { initializeApp } from "firebase-admin/app";
+import { getFirestore } from "firebase-admin/firestore";
+
+const firestore = getFirestore(initializeApp());
+```
+
+### 4. Mount the routes
+
+Next.js App Router:
+
+```ts
+// app/api/auth/[...all]/route.ts
+import { toNextJsHandler } from "better-auth/next-js";
+import { auth } from "@/lib/auth";
+
+export const { GET, POST } = toNextJsHandler(auth);
+```
+
+Don't set `export const runtime = "edge"` on this route or on any other that imports `auth`. For other servers, see the README's recipes for [Firebase Cloud Functions](https://github.com/yultyyev/better-auth-firestore#usage-with-firebase-cloud-functions), [NestJS](https://github.com/yultyyev/better-auth-firestore#usage-with-nestjs) and [Expo](https://github.com/yultyyev/better-auth-firestore#usage-with-expo-react-native).
+
+### 5. Check it
+
+- Sign up once on the [emulator](#firestore-emulator-local-development--tests) or a development project, then look for the new documents in `users`, `accounts` and `sessions`:
+
+  ```bash
+  curl -X POST "http://localhost:3000/api/auth/sign-up/email" -H "Content-Type: application/json" \
+    -d '{"name":"Test","email":"test@example.com","password":"password1234"}'
+  ```
+
+- The Admin SDK bypasses Firestore security rules. Make sure no rule, including a `{document=**}` wildcard, lets clients read or write the auth collections. A deny rule doesn't override a wildcard that allows access, so narrow the wildcard itself, and leave the project's other rules in place.
 
 ---
 
@@ -89,7 +131,8 @@ export const auth = betterAuth({
 | `firestore` | `Firestore` | `getFirestore()` | Firebase Admin Firestore instance |
 | `namingStrategy` | `"default" \| "snake_case"` | `"default"` | Collection naming convention |
 | `collections` | `object` | see below | Override individual collection names |
-| `debugLogs` | `boolean` | `false` | Enable verbose query logging |
+| `debugLogs` | `boolean \| DBAdapterDebugLogOption` | `false` | Enable verbose query logging |
+| `migrationChecks` | `boolean` | `true` | On Better Auth 1.7.0–1.7.2, warn once at startup when account documents lack `issuer` |
 
 **Default collection names:**
 - `users` → `"users"`
@@ -115,7 +158,7 @@ Firestore indexes only the first 1,500 bytes of a string, and a query value of 1
 
 ## Upgrading to Better Auth 1.7
 
-Better Auth 1.7 needs adapter **v1.3+** (it made `incrementOne` a required adapter method; older adapters throw `Adapter "firestore" must implement incrementOne for atomic guarded counter updates` on rate limiting, organization invitations, device authorization, and two-factor). v1.3 also works with Better Auth 1.6, so upgrade the adapter first.
+Better Auth 1.7 needs adapter **v1.3+** (it made `incrementOne` a required adapter method; older adapters throw `Adapter "firestore" must implement incrementOne for atomic guarded counter updates` on rate limiting, organization invitations, device authorization, and two-factor). v1.3 also works with Better Auth 1.6, so upgrade the adapter first. Better Auth 1.7.22+ needs adapter **v1.3.4+**: older ones miss "field is null" lookups, so the OAuth provider asks for consent every time and refresh-token rotation fails.
 
 Better Auth 1.7.3+ identifies accounts by `(providerId, accountId)`, as 1.6 did, and needs no data migration, so upgrade straight to it. Only 1.7.0–1.7.2 identify accounts by `(issuer, accountId)` and store `issuer` on every account. Existing Firestore documents don't have it, and Firestore has no `npx auth migrate`, so **on those releases existing users cannot sign in until the field is backfilled**:
 
@@ -139,23 +182,9 @@ Run the backfill before the first deploy on Better Auth 1.7.0–1.7.2 (the helpe
 
 ---
 
-## Environment variables
-
-```bash
-FIREBASE_PROJECT_ID=your-project-id
-FIREBASE_CLIENT_EMAIL=firebase-adminsdk@your-project.iam.gserviceaccount.com
-FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----\n"
-```
-
-**Important:** `FIREBASE_PRIVATE_KEY` often arrives with literal `\n` strings in env vars. Always replace them:
-
-```ts
-privateKey: process.env.FIREBASE_PRIVATE_KEY!.replace(/\\n/g, "\n")
-```
-
----
-
 ## Migration from Auth.js / NextAuth Firebase adapter
+
+Auth.js is now maintained by the Better Auth team, which [recommends Better Auth for new projects](https://www.better-auth.com/blog/authjs-joins-better-auth).
 
 The collection names match the Auth.js Firebase adapter's (`users`, `sessions`, `accounts`, `verificationTokens`), but some field names don't. Map them, or Better Auth finds no account for a returning user:
 
@@ -189,17 +218,22 @@ The data stays where it is. Before switching, make `emailVerified` a boolean: Au
 
 ## Using with the Firebase Auth plugin
 
-To also use Firebase Authentication (Phone OTP, Google Sign-In, Email/Password), combine with `better-auth-firebase-auth`:
+To also use Firebase Authentication (Phone OTP, Google Sign-In, Email/Password), combine with `better-auth-firebase-auth` (`pnpm add better-auth-firebase-auth firebase`):
 
 ```ts
-import { firestoreAdapter } from "better-auth-firestore";
 import { firebaseAuthPlugin } from "better-auth-firebase-auth/server";
+import { getApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 
 export const auth = betterAuth({
   database: firestoreAdapter({ firestore }),
-  plugins: [firebaseAuthPlugin({ firebaseAdminAuth: getAuth() })],
+  // The app that step 3 named "better-auth"; getAuth() alone throws when there
+  // is no default app. If you passed your own app's Firestore, use getAuth(app).
+  plugins: [firebaseAuthPlugin({ firebaseAdminAuth: getAuth(getApp("better-auth")) })],
 });
 ```
+
+That package has its own skill for the sign-in flows: `npx skills add yultyyev/better-auth-firebase-auth`.
 
 ---
 
@@ -210,14 +244,11 @@ export const auth = betterAuth({
 docker run -d --rm -p 8080:8080 google/cloud-sdk:emulators \
   gcloud beta emulators firestore start --host-port=0.0.0.0:8080
 
-# Set env and start dev server
-FIRESTORE_EMULATOR_HOST=localhost:8080 pnpm dev
-
-# Run tests
-FIRESTORE_EMULATOR_HOST=localhost:8080 pnpm vitest run
+# Start the app against it. Any project id works; the emulator needs one.
+FIRESTORE_EMULATOR_HOST=localhost:8080 FIREBASE_PROJECT_ID=demo-app pnpm dev
 ```
 
-No credentials or service account needed when using the emulator.
+No service account is needed. Leave `credential` out as step 3 does: `cert()` throws when the `FIREBASE_*` variables are missing.
 
 ---
 
