@@ -18,7 +18,7 @@
 
 ## Run it on the emulators
 
-Needs Node.js 24 and Java 21 or newer (the Firestore emulator). `.firebaserc` points at `demo-better-auth`, a demo project that exists only in the emulators, so no Firebase account is needed.
+Needs Node.js 24 and Java 25 or newer (the Firestore emulator). `.firebaserc` points at `demo-better-auth`, a demo project that exists only in the emulators, so no Firebase account is needed.
 
 ```bash
 pnpm install
